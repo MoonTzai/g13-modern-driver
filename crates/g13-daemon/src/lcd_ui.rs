@@ -107,34 +107,44 @@ pub fn render_screensaver(
 
     let time_txt = format!("{:02}:{:02}:{:02}", st.wHour, st.wMinute, st.wSecond);
     let sub_txt = match media_title {
-        Some(t) if !t.trim().is_empty() => t.trim().chars().take(10).collect::<String>(),
+        Some(t) if !t.trim().is_empty() => t.trim().to_string(),
         _ => format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay),
     };
 
     let sub_w = if sub_txt.is_ascii() {
         (sub_txt.len() as i32) * 5
     } else if let Some(ref mut f) = font {
-        f.measure_width(&sub_txt).min(120)
+        f.measure_width(&sub_txt)
     } else {
         48
     };
-    let block_w = sub_w.max(48).min(156);
+    let needs_marquee = sub_w > 156;
+    let block_w = sub_w.clamp(48, 156);
     let block_h = if sub_txt.is_ascii() { 20 } else { 24 };
 
     // Smooth triangle-wave bounce across screen (moves ~1px every 6 ticks = 5px/s)
     let step = (tick / 6) as i32;
     let max_x = (160 - block_w).max(1);
     let max_y = (43 - block_h).max(1);
-    let bx = triangle_wave(step, max_x);
+    let bx = if needs_marquee { 2 } else { triangle_wave(step, max_x) };
     let by = triangle_wave(step / 2, max_y);
 
     let big = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
     let small = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
-    let _ = Text::new(&time_txt, Point::new(bx, by + 9), big).draw(lcd);
+    let clock_x = if needs_marquee {
+        triangle_wave(step, (160 - 50).max(1))
+    } else {
+        bx
+    };
+    let _ = Text::new(&time_txt, Point::new(clock_x, by + 9), big).draw(lcd);
     if sub_txt.is_ascii() {
         let _ = Text::new(&sub_txt, Point::new(bx, by + 19), small).draw(lcd);
     } else if let Some(ref mut f) = font {
-        f.draw_text_clipped(lcd, &sub_txt, bx, by + 12, 0, 160, true);
+        if needs_marquee {
+            f.draw_marquee(lcd, &sub_txt, 2, by + 12, 156, tick, true);
+        } else {
+            f.draw_text_clipped(lcd, &sub_txt, bx, by + 12, 0, 160, true);
+        }
     }
 }
 

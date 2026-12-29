@@ -708,7 +708,14 @@ fn run_session(
                             &app_cfg.almanac.calendar_mode,
                             &weather_snap.country_code,
                         );
-                        Some(format!("{} {:.0}℃ {}", weather_snap.weather_zh, weather_snap.temp_c.round(), cal))
+                        // Keep screensaver concise so the whole line bounces cleanly without clipping
+                        let short_cal = cal.split_whitespace().next().unwrap_or(&cal);
+                        Some(format!(
+                            "{} {:.0}℃ {}",
+                            weather_snap.weather_zh,
+                            weather_snap.temp_c.round(),
+                            short_cal
+                        ))
                     } else {
                         None
                     };

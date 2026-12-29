@@ -23,12 +23,12 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use g13_core::{G13Key, InputState, JoystickMode, LcdBuffer, RgbColor};
 
 use crate::agent_server::{AgentRunState, AgentStatus};
-use crate::audio_spectrum::{AudioSpectrum, SPECTRUM_BANDS};
 use crate::bongo_cat::{BongoPaw, BongoSnapshot};
 use crate::calendar::{format_custom_calendar, LocalDateTime};
 use crate::cjk_font::CjkFontRenderer;
 use crate::clipboard::ClipboardSnapshot;
 use crate::config::{AlmanacConfig, ProfileConfig};
+use crate::lyrics::LyricsSnapshot;
 use crate::market::MarketSnapshot;
 use crate::media_smtc::MediaSnapshot;
 use crate::sys_monitor::SysMetrics;
@@ -68,10 +68,12 @@ impl LcdPage {
         }
     }
 
+    #[allow(dead_code)]
     pub fn next(self) -> Self {
         Self::from_u8((self as u8 + 1) % Self::COUNT)
     }
 
+    #[allow(dead_code)]
     pub fn prev(self) -> Self {
         Self::from_u8((self as u8 + Self::COUNT - 1) % Self::COUNT)
     }
@@ -86,7 +88,7 @@ pub struct RenderContext<'a> {
     pub rgb: RgbColor,
     pub agent: &'a AgentStatus,
     pub media: &'a MediaSnapshot,
-    pub spectrum: &'a AudioSpectrum,
+    pub lyrics: &'a LyricsSnapshot,
     pub sys: &'a SysMetrics,
     pub weather: &'a WeatherSnapshot,
     pub almanac_cfg: &'a AlmanacConfig,
@@ -339,18 +341,10 @@ fn render_music_page(
     font: &mut Option<CjkFontRenderer>,
     ctx: &RenderContext<'_>,
 ) {
-    let status_tag = if !ctx.media.active {
-        if ctx.spectrum.active { "LIVE EQ" } else { "IDLE" }
-    } else if ctx.media.playing {
-        if ctx.spectrum.active { "PLAY EQ" } else { "PLAY" }
-    } else {
-        "PAUSE"
-    };
-    draw_header(lcd, "MEDIA & SPECTRUM", status_tag);
-
     let style = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
 
-    if !ctx.media.active && !ctx.spectrum.active {
+    if !ctx.media.active {
+        draw_header(lcd, "MEDIA & LYRICS", "IDLE");
         if let Some(ref mut f) = font {
             f.draw_text_clipped(lcd, "未检测到播放中的媒体", 16, 15, 2, 156, true);
         } else {
@@ -360,104 +354,172 @@ fn render_music_page(
         return;
     }
 
-    if !ctx.media.active && ctx.spectrum.active {
-        // Pure real-time WASAPI audio visualizer mode (games / videos / browser audio without SMTC)
-        if let Some(ref mut f) = font {
-            f.draw_text_clipped(lcd, "实时音频频谱 (WASAPI)", 16, 11, 2, 156, true);
-        } else {
-            let _ = Text::new("LIVE AUDIO SPECTRUM", Point::new(28, 19), style).draw(lcd);
-        }
-        draw_spectrum_bars(lcd, &ctx.spectrum.bands, 24, 41);
-        return;
-    }
+    // Row 1 (y=0..11, 12px): Play/Pause icon + REAL Chinese/English Song Title + MM:SS/MM:SS
+    let _ = Rectangle::new(Point::new(0, 0), Size::new(160, 12))
+        .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
+        .draw(lcd);
 
-    // Play/Pause icon on left (x=3..11, y=13..21)
     if ctx.media.playing {
-        for i in 0..5 {
-            let _ = Line::new(Point::new(3 + i, 13 + i), Point::new(3 + i, 21 - i))
-                .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+        for i in 0..4 {
+            let _ = Line::new(Point::new(2 + i, 2 + i), Point::new(2 + i, 9 - i))
+                .into_styled(PrimitiveStyle::with_stroke(BinaryColor::Off, 1))
                 .draw(lcd);
         }
     } else {
-        let _ = Rectangle::new(Point::new(3, 13), Size::new(2, 9))
-            .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
+        let _ = Rectangle::new(Point::new(2, 2), Size::new(2, 8))
+            .into_styled(PrimitiveStyle::with_fill(BinaryColor::Off))
             .draw(lcd);
-        let _ = Rectangle::new(Point::new(7, 13), Size::new(2, 9))
-            .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
+        let _ = Rectangle::new(Point::new(5, 2), Size::new(2, 8))
+            .into_styled(PrimitiveStyle::with_fill(BinaryColor::Off))
             .draw(lcd);
     }
 
-    // Song title (12px crisp CJK scrolling marquee!)
+    let (pos_str, time_x, title_max_w) = if ctx.media.duration_sec > 0 {
+        (
+            format!(
+                "{:02}:{:02}/{:02}:{:02}",
+                ctx.media.position_sec / 60,
+                ctx.media.position_sec % 60,
+                ctx.media.duration_sec / 60,
+                ctx.media.duration_sec % 60
+            ),
+            104,
+            93,
+        )
+    } else {
+        (
+            format!(
+                "{:02}:{:02}",
+                ctx.media.position_sec / 60,
+                ctx.media.position_sec % 60
+            ),
+            133,
+            121,
+        )
+    };
+    let inv_style = MonoTextStyle::new(&FONT_5X7, BinaryColor::Off);
+    let _ = Text::new(&pos_str, Point::new(time_x, 9), inv_style).draw(lcd);
+
+    let title_str = if ctx.media.title.trim().is_empty() {
+        "未知曲目"
+    } else {
+        ctx.media.title.trim()
+    };
     if let Some(ref mut f) = font {
-        f.draw_marquee(lcd, &ctx.media.title, 13, 11, 145, ctx.tick, true);
+        f.draw_marquee(lcd, title_str, 9, 0, title_max_w, ctx.tick, false);
     } else {
-        let _ = Text::new(&truncate_ascii(&ctx.media.title, 26), Point::new(13, 20), style).draw(lcd);
+        let _ = Text::new(
+            &truncate_ascii(title_str, (title_max_w / 5) as usize),
+            Point::new(9, 9),
+            inv_style,
+        )
+        .draw(lcd);
     }
 
-    if ctx.spectrum.active {
-        // 20-band real-time bouncing spectrum bars (y=24..38, 15px height!)
-        draw_spectrum_bars(lcd, &ctx.spectrum.bands, 24, 38);
+    // Adaptive 2-Line Lyrics Zone (y=14..38, 25px -> two crisp 12px CJK rows, zero unnecessary scrolling!)
+    let cur_lrc = ctx.lyrics.current_line.trim();
+    let nxt_lrc = ctx.lyrics.next_line.trim();
 
-        // Sleek full-width 3px progress bar at very bottom (y=40..42)
-        let _ = Rectangle::new(Point::new(2, 40), Size::new(156, 3))
-            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
-            .draw(lcd);
-        if let Some(pct) = ctx.media.progress_percent() {
-            let fill = ((pct as u32) * 154) / 100;
-            if fill > 0 {
-                let _ = Line::new(Point::new(3, 41), Point::new(3 + fill as i32 - 1, 41))
-                    .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
-                    .draw(lcd);
+    if ctx.lyrics.has_lyrics && (!cur_lrc.is_empty() || !nxt_lrc.is_empty()) {
+        if let Some(ref mut f) = font {
+            if cur_lrc.is_empty() {
+                // Intro before first lyric line: show artist on row 2 + upcoming first line on row 3
+                let artist = if ctx.media.artist.trim().is_empty() {
+                    ctx.media.source_app.as_str()
+                } else {
+                    ctx.media.artist.trim()
+                };
+                f.draw_text_clipped(lcd, artist, 2, 14, 2, 156, true);
+                f.draw_text_clipped(lcd, nxt_lrc, 2, 27, 2, 156, true);
+            } else if f.measure_width(cur_lrc) <= 150 {
+                // Short line (<= ~12-13 CJK chars): Row 2 = ">" + current lyric (static!), Row 3 = next lyric preview
+                for i in 0..3 {
+                    let _ = Line::new(Point::new(2 + i, 17 + i), Point::new(2 + i, 22 - i))
+                        .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+                        .draw(lcd);
+                }
+                f.draw_text_clipped(lcd, cur_lrc, 7, 14, 7, 151, true);
+                if !nxt_lrc.is_empty() {
+                    f.draw_text_clipped(lcd, nxt_lrc, 7, 27, 7, 151, true);
+                }
+            } else {
+                // Long line (>13 chars): wrap cleanly across Row 2 + Row 3 statically (fits up to ~26 CJK chars!)
+                let (l1, l2) = split_two_lines(f, cur_lrc, 156);
+                f.draw_text_clipped(lcd, l1, 2, 14, 2, 156, true);
+                if !l2.is_empty() {
+                    if f.measure_width(l2) <= 156 {
+                        f.draw_text_clipped(lcd, l2, 2, 27, 2, 156, true);
+                    } else {
+                        f.draw_marquee(lcd, l2, 2, 27, 156, ctx.tick, true);
+                    }
+                }
             }
+        } else {
+            let _ = Text::new(&truncate_ascii(cur_lrc, 30), Point::new(2, 22), style).draw(lcd);
+            let _ = Text::new(&truncate_ascii(nxt_lrc, 30), Point::new(2, 34), style).draw(lcd);
         }
     } else {
-        // Quiet / paused fallback: show artist + player + mm:ss progress bar
-        if let Some(ref mut f) = font {
-            let sub = if ctx.media.artist.is_empty() {
-                ctx.media.source_app.clone()
-            } else {
-                format!("{} - {}", ctx.media.artist, ctx.media.source_app)
-            };
-            f.draw_marquee(lcd, &sub, 2, 24, 156, ctx.tick, true);
+        // Instrumental / loading / no synced lyrics found
+        let row2 = if ctx.media.artist.trim().is_empty() {
+            ctx.media.source_app.as_str()
         } else {
-            let _ = Text::new(&truncate_ascii(&ctx.media.artist, 28), Point::new(2, 31), style).draw(lcd);
+            ctx.media.artist.trim()
+        };
+        let row3 = if ctx.lyrics.loading {
+            "正在匹配同步歌词...".to_string()
+        } else if ctx.media.source_app.is_empty() {
+            "纯音乐 / 暂无同步歌词".to_string()
+        } else {
+            format!("{} · 暂无同步歌词", ctx.media.source_app)
+        };
+        if let Some(ref mut f) = font {
+            f.draw_marquee(lcd, row2, 2, 14, 156, ctx.tick, true);
+            f.draw_text_clipped(lcd, &row3, 2, 27, 2, 156, true);
+        } else {
+            let _ = Text::new(&truncate_ascii(row2, 30), Point::new(2, 22), style).draw(lcd);
+            let _ = Text::new("No synced lyrics", Point::new(2, 34), style).draw(lcd);
         }
+    }
 
-        let time_str = format!(
-            "{:02}:{:02}/{:02}:{:02}",
-            ctx.media.position_sec / 60,
-            ctx.media.position_sec % 60,
-            ctx.media.duration_sec / 60,
-            ctx.media.duration_sec % 60
-        );
-        let _ = Text::new(&time_str, Point::new(2, 42), style).draw(lcd);
-
-        let bar_x = 64;
-        let bar_w = 94u32;
-        let _ = Rectangle::new(Point::new(bar_x, 37), Size::new(bar_w, 5))
-            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
-            .draw(lcd);
-        if let Some(pct) = ctx.media.progress_percent() {
-            let fill = ((pct as u32) * (bar_w - 2)) / 100;
-            if fill > 0 {
-                let _ = Rectangle::new(Point::new(bar_x + 1, 38), Size::new(fill, 3))
-                    .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
-                    .draw(lcd);
-            }
+    // Bottom (y=40..42, 3px): Sleek full-width progress bar
+    let _ = Rectangle::new(Point::new(2, 40), Size::new(156, 3))
+        .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+        .draw(lcd);
+    if let Some(pct) = ctx.media.progress_percent() {
+        let fill = ((pct as u32) * 154) / 100;
+        if fill > 0 {
+            let _ = Line::new(Point::new(3, 41), Point::new(3 + fill as i32 - 1, 41))
+                .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+                .draw(lcd);
         }
     }
 }
 
-fn draw_spectrum_bars(lcd: &mut LcdBuffer, bands: &[u8; SPECTRUM_BANDS], top_y: i32, bottom_y: i32) {
-    let max_h = (bottom_y - top_y + 1).max(1);
-    for (i, &val) in bands.iter().enumerate() {
-        let h = ((val as i32) * max_h / 100).clamp(1, max_h);
-        let x = 2 + (i as i32) * 8;
-        let y = bottom_y - h + 1;
-        let _ = Rectangle::new(Point::new(x, y), Size::new(6, h as u32))
-            .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
-            .draw(lcd);
+/// Split a UTF-8 lyric string cleanly into `(line1, line2)` so `line1` fits within `max_w` pixels,
+/// preferring natural word/punctuation boundaries in the second half of `line1`.
+fn split_two_lines<'a>(f: &mut CjkFontRenderer, text: &'a str, max_w: i32) -> (&'a str, &'a str) {
+    let mut width = 0i32;
+    let mut hard_split = text.len();
+    let mut nice_split: Option<usize> = None;
+
+    for (idx, ch) in text.char_indices() {
+        let cw = f.glyph(ch).width as i32;
+        if width + cw > max_w {
+            hard_split = idx;
+            break;
+        }
+        width += cw;
+        let next_idx = idx + ch.len_utf8();
+        if width >= (max_w / 2)
+            && matches!(ch, ' ' | '，' | '。' | '、' | ',' | '.' | ';' | '；' | '!' | '！' | '?' | '？' | '—' | '-')
+        {
+            nice_split = Some(next_idx);
+        }
     }
+
+    let split_at = nice_split.unwrap_or(hard_split);
+    let (l1, l2) = text.split_at(split_at);
+    (l1.trim_end(), l2.trim_start())
 }
 
 fn render_almanac_page(

@@ -1274,7 +1274,7 @@
           </div>
           <div class="metric-box" style="margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:10px">
             <div style="min-width:0">
-              <div class="mlbl">正在播放（SMTC + 20段实时频谱）</div>
+              <div class="mlbl">正在播放（SMTC + 智能双行同步歌词）</div>
               <div class="mval" id="mediaTitle" style="font-size:13px">无播放媒体</div>
               <div class="msub" id="mediaSub">网易云 / QQ / Spotify / B站</div>
             </div>
@@ -1411,7 +1411,7 @@
             <select id="defaultPageSel" onchange="updateStartupPage()">
               <option value="almanac">万年历</option>
               <option value="keymap">键位 HUD</option>
-              <option value="music">音乐频谱</option>
+              <option value="music">音乐歌词</option>
               <option value="sys">系统监控</option>
               <option value="market">自选行情</option>
               <option value="timer">倒计时</option>
@@ -1519,7 +1519,7 @@ const G13_LAYOUT = [
 
 const LCD_PAGES = [
   { idx:0, name:"键位 HUD" },
-  { idx:1, name:"音乐频谱" },
+  { idx:1, name:"音乐歌词" },
   { idx:2, name:"万年历" },
   { idx:3, name:"系统监控" },
   { idx:4, name:"自选行情" },
@@ -2237,10 +2237,14 @@ async function pollLive() {
 
       if (st.media && st.media.active) {
         document.getElementById("mediaTitle").textContent = (st.media.playing ? "▶ " : "❚❚ ") + st.media.title;
-        document.getElementById("mediaSub").textContent = `${st.media.artist || "-"} · ${st.media.source_app}`;
+        if (st.lyrics && st.lyrics.has_lyrics && st.lyrics.current_line) {
+          document.getElementById("mediaSub").textContent = `♪ ${st.lyrics.current_line}`;
+        } else {
+          document.getElementById("mediaSub").textContent = `${st.media.artist || "-"} · ${st.media.source_app}`;
+        }
       } else {
         document.getElementById("mediaTitle").textContent = "无播放媒体";
-        document.getElementById("mediaSub").textContent = "支持网易云 / QQ / Spotify / B站";
+        document.getElementById("mediaSub").textContent = "支持网易云 / QQ / Spotify / B站（自动匹配歌词）";
       }
 
       if (st.sys) {

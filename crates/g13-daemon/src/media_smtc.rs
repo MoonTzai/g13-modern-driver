@@ -23,6 +23,7 @@ pub struct MediaSnapshot {
     pub artist: String,
     pub source_app: String,
     pub position_sec: u64,
+    pub position_ms: u64,
     pub duration_sec: u64,
 }
 
@@ -69,15 +70,15 @@ fn poll_smtc_once() -> windows::core::Result<MediaSnapshot> {
         .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
         .unwrap_or(false);
 
-    let (position_sec, duration_sec) = session
+    let (position_sec, position_ms, duration_sec) = session
         .GetTimelineProperties()
         .map(|tl| {
-            // TimeSpan.Duration is in 100-nanosecond ticks (10_000_000 ticks = 1 second)
-            let pos = tl.Position().map(|d| (d.Duration.max(0) / 10_000_000) as u64).unwrap_or(0);
+            // TimeSpan.Duration is in 100-nanosecond ticks (10_000 ticks = 1 ms, 10_000_000 ticks = 1 s)
+            let pos_ms = tl.Position().map(|d| (d.Duration.max(0) / 10_000) as u64).unwrap_or(0);
             let end = tl.EndTime().map(|d| (d.Duration.max(0) / 10_000_000) as u64).unwrap_or(0);
-            (pos, end)
+            (pos_ms / 1000, pos_ms, end)
         })
-        .unwrap_or((0, 0));
+        .unwrap_or((0, 0, 0));
 
     let active = !title.is_empty() || !artist.is_empty();
     Ok(MediaSnapshot {
@@ -87,6 +88,7 @@ fn poll_smtc_once() -> windows::core::Result<MediaSnapshot> {
         artist,
         source_app,
         position_sec,
+        position_ms,
         duration_sec,
     })
 }

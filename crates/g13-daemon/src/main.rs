@@ -1,7 +1,6 @@
 #![windows_subsystem = "windows"]
 
 mod agent_server;
-mod audio_spectrum;
 mod bongo_cat;
 mod calendar;
 mod cjk_font;
@@ -9,6 +8,7 @@ mod clipboard;
 mod config;
 mod injector;
 mod lcd_ui;
+mod lyrics;
 mod market;
 mod media_smtc;
 mod sys_monitor;
@@ -35,13 +35,13 @@ use tracing::{error, info, warn};
 use crate::agent_server::{
     spawn_http_gateway, spawn_udp_led_bridge, AgentRunState, SharedGatewayState,
 };
-use crate::audio_spectrum::{spawn_audio_spectrum, AudioSpectrum};
 use crate::bongo_cat::{spawn_bongo_raw_input, BongoSnapshot, BongoTracker};
 use crate::cjk_font::CjkFontRenderer;
 use crate::clipboard::{spawn_clipboard_monitor, ClipboardSnapshot};
 use crate::config::{load_or_default, parse_action, AppConfig};
 use crate::injector::InputInjector;
 use crate::lcd_ui::{render_lcd, render_screensaver, LcdPage, RenderContext};
+use crate::lyrics::{spawn_lyrics_worker, LyricsSnapshot, LyricsState};
 use crate::market::{spawn_market_worker, MarketShared, MarketSnapshot};
 use crate::media_smtc::{send_smtc_command, spawn_smtc_monitor, MediaCommand, MediaSnapshot};
 use crate::sys_monitor::{spawn_sys_monitor, SysMetrics};
@@ -94,7 +94,7 @@ fn main() {
         cfg_path.clone(),
     )));
     let media = Arc::new(Mutex::new(MediaSnapshot::default()));
-    let spectrum = Arc::new(Mutex::new(AudioSpectrum::default()));
+    let lyrics = Arc::new(Mutex::new(LyricsState::default()));
     let sys = Arc::new(Mutex::new(SysMetrics::default()));
     let almanac = Arc::new(AlmanacShared::new(app_cfg.almanac.clone()));
     let market = Arc::new(MarketShared::new(app_cfg.market.clone()));
@@ -104,7 +104,7 @@ fn main() {
     let tray_signals = Arc::new(TraySignals::new(app_cfg.http_port));
 
     spawn_smtc_monitor(Arc::clone(&media));
-    spawn_audio_spectrum(Arc::clone(&spectrum));
+    spawn_lyrics_worker(Arc::clone(&media), Arc::clone(&lyrics));
     spawn_sys_monitor(Arc::clone(&sys));
     spawn_weather_worker(Arc::clone(&almanac));
     spawn_market_worker(Arc::clone(&market));
@@ -115,6 +115,7 @@ fn main() {
         app_cfg.http_port,
         Arc::clone(&shared),
         Arc::clone(&media),
+        Arc::clone(&lyrics),
         Arc::clone(&sys),
         Arc::clone(&almanac),
         Arc::clone(&market),
@@ -141,7 +142,7 @@ fn main() {
                     &cfg_path,
                     &shared,
                     &media,
-                    &spectrum,
+                    &lyrics,
                     &sys,
                     &almanac,
                     &market,
@@ -224,6 +225,7 @@ fn run_smoke_test(app_cfg: &AppConfig) {
         artist: "网易云 / QQ / Spotify / B站".into(),
         source_app: "SMTC".into(),
         position_sec: 75,
+        position_ms: 75_000,
         duration_sec: 210,
     };
     let sys = SysMetrics {
@@ -260,7 +262,14 @@ fn run_smoke_test(app_cfg: &AppConfig) {
     ];
 
     let weather = WeatherSnapshot::default();
-    let spectrum = AudioSpectrum::default();
+    let lyrics_snap = LyricsSnapshot {
+        track_key: "demo".into(),
+        has_lyrics: true,
+        loading: false,
+        source: "LRC".into(),
+        current_line: "智能双行同步歌词已就绪".into(),
+        next_line: "短句预告 · 长句自动折行".into(),
+    };
     let market = MarketSnapshot::default();
     let timer_snap = CountdownTimer::new(300).tick_and_snapshot();
     let bongo = BongoSnapshot::default();
@@ -277,7 +286,7 @@ fn run_smoke_test(app_cfg: &AppConfig) {
             rgb: color,
             agent: &agent,
             media: &media,
-            spectrum: &spectrum,
+            lyrics: &lyrics_snap,
             sys: &sys,
             weather: &weather,
             almanac_cfg: &app_cfg.almanac,
@@ -310,7 +319,7 @@ fn run_session(
     cfg_path: &PathBuf,
     shared: &Arc<Mutex<SharedGatewayState>>,
     media: &Arc<Mutex<MediaSnapshot>>,
-    spectrum: &Arc<Mutex<AudioSpectrum>>,
+    lyrics: &Arc<Mutex<LyricsState>>,
     sys: &Arc<Mutex<SysMetrics>>,
     almanac: &Arc<AlmanacShared>,
     market: &Arc<MarketShared>,
@@ -847,7 +856,7 @@ fn run_session(
                 ScreenPowerState::Active => {
                     let sys_snap = sys.lock().unwrap().clone();
                     let weather_snap = almanac.weather.lock().unwrap().clone();
-                    let spec_snap = spectrum.lock().unwrap().clone();
+                    let lyrics_snap = lyrics.lock().unwrap().snapshot.clone();
                     let market_snap = market.snapshot.lock().unwrap().clone();
                     let clip_snap = clipboard.lock().unwrap().clone();
                     let bongo_snap = bongo.snapshot();
@@ -860,7 +869,7 @@ fn run_session(
                         rgb: desired_rgb,
                         agent: &agent_snapshot,
                         media: &media_snap,
-                        spectrum: &spec_snap,
+                        lyrics: &lyrics_snap,
                         sys: &sys_snap,
                         weather: &weather_snap,
                         almanac_cfg: &app_cfg.almanac,

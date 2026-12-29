@@ -17,6 +17,7 @@ use crate::bongo_cat::BongoTracker;
 use crate::calendar::{format_custom_calendar, LocalDateTime};
 use crate::clipboard::ClipboardSnapshot;
 use crate::config::AppConfig;
+use crate::lyrics::LyricsState;
 use crate::market::MarketShared;
 use crate::media_smtc::{send_smtc_command, MediaCommand, MediaSnapshot};
 use crate::sys_monitor::SysMetrics;
@@ -260,6 +261,7 @@ pub fn spawn_http_gateway(
     port: u16,
     shared: Arc<Mutex<SharedGatewayState>>,
     media: Arc<Mutex<MediaSnapshot>>,
+    lyrics: Arc<Mutex<LyricsState>>,
     sys: Arc<Mutex<SysMetrics>>,
     almanac: Arc<AlmanacShared>,
     market: Arc<MarketShared>,
@@ -314,6 +316,7 @@ pub fn spawn_http_gateway(
                 let body = {
                     let st = shared.lock().unwrap();
                     let m = media.lock().unwrap().clone();
+                    let lrc = lyrics.lock().unwrap().snapshot.clone();
                     let s = sys.lock().unwrap().clone();
                     let w = almanac.weather.lock().unwrap().clone();
                     let alm_cfg = almanac.config.lock().unwrap().clone();
@@ -347,6 +350,7 @@ pub fn spawn_http_gateway(
                         "agent_age_ms": agent_age_ms,
                         "game_rgb_source": active_game_rgb,
                         "media": m,
+                        "lyrics": lrc,
                         "sys": s,
                         "market": mkt,
                         "clipboard": clip,

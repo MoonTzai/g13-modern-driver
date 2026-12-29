@@ -1,0 +1,35 @@
+[package]
+name = "g13-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Windows 11 modern dual-mode daemon for Logitech G13 (SMTC Music, CJK LCD, SysMon, ViGEm XInput, Civ6 LED Bridge, Web UI, System Tray)"
+
+[dependencies]
+g13-core = { path = "../g13-core" }
+g13-transport = { path = "../g13-transport" }
+embedded-graphics.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tiny_http = "0.12"
+
+[target.'cfg(windows)'.dependencies]
+vigem-client = "0.1"
+windows = { version = "0.58", features = [
+    "Foundation",
+    "Media_Control",
+] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

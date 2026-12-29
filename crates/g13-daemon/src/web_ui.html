@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Logitech G13 Studio — 现代化双模控制台</title>
+<style>
+  :root {
+    --bg: #0b0f17; --panel: #131a26; --card: #1a2333; --border: #28354b;
+    --text: #e6edf7; --muted: #8a9bb5; --accent: #00b4ff; --good: #22d36b; --warn: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--border); }
+  header h1 { margin: 0; font-size: 18px; letter-spacing: .5px; display: flex; align-items: center; gap: 10px; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: #1e2d44; color: var(--accent); border: 1px solid #2b4568; }
+  .pill.good { color: var(--good); border-color: #1f5c39; background: #102a1d; }
+  .pill.warn { color: var(--warn); border-color: #66440a; background: #2c1e07; }
+  main { max-width: 1180px; margin: 20px auto; padding: 0 20px 40px; display: grid; grid-template-columns: 360px 1fr; gap: 20px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; display: flex; justify-content: space-between; align-items: center; }
+  #lcdCanvas { width: 320px; height: 86px; image-rendering: pixelated; border-radius: 6px; border: 2px solid #224466; background: #031520; display: block; margin: 0 auto 12px; box-shadow: 0 0 18px rgba(0,180,255,.18); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  button { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 7px 12px; cursor: pointer; font-size: 13px; transition: .15s; }
+  button:hover { border-color: var(--accent); color: #fff; }
+  button.primary { background: var(--accent); color: #05121d; border-color: var(--accent); font-weight: 600; }
+  button.active { background: #17344f; border-color: var(--accent); color: var(--accent); }
+  select, input[type="text"], input[type="number"] { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 13px; }
+  .g13-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 12px; }
+  .gkey { background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 8px 4px; text-align: center; cursor: pointer; user-select: none; min-height: 52px; display: flex; flex-direction: column; justify-content: center; }
+  .gkey:hover, .gkey.selected { border-color: var(--accent); background: #19304a; }
+  .gkey .id { font-size: 10px; color: var(--muted); }
+  .gkey .act { font-size: 12px; font-weight: 600; color: #fff; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gkey .lbl { font-size: 10px; color: var(--accent); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; color: var(--muted); }
+  .stat-box { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .stat-box b { display: block; color: var(--text); font-size: 15px; margin-top: 2px; }
+  .editor-box { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 12px; margin-top: 10px; }
+  .toast { position: fixed; bottom: 20px; right: 20px; background: #143625; border: 1px solid var(--good); color: #d8ffe9; padding: 10px 16px; border-radius: 8px; font-size: 13px; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Logitech G13 Studio <span id="modePill" class="pill">HID 直连</span> <span id="vigemPill" class="pill">XInput: 待检测</span> <span id="adminPill" class="pill warn" style="cursor:pointer" onclick="elevateAdmin()" title="点击以管理员身份重启以向光遇等提权游戏发送按键">普通权限(点此提权)</span></h1>
+  <div class="row" style="margin:0">
+    <label style="font-size:13px;display:flex;align-items:center;gap:5px;cursor:pointer" title="关闭后完全不创建虚拟手柄，避免影响物理 Xbox 手柄">
+      <input type="checkbox" id="vigemEnableChk" onchange="toggleVigemEnable()" /> 虚拟Xbox手柄
+    </label>
+    <label style="font-size:13px;display:flex;align-items:center;gap:5px;cursor:pointer">
+      <input type="checkbox" id="autostartChk" /> 开机自启
+    </label>
+    <button class="primary" onclick="saveConfig()">保存并热重载配置</button>
+  </div>
+</header>
+
+<main>
+  <!-- Left Column: Live LCD Mirror, RGB, SMTC Media, System Telemetry -->
+  <div style="display:flex;flex-direction:column;gap:16px">
+    <div class="card">
+      <h2>实时 160×43 LCD 镜像 <span style="display:flex;gap:6px;align-items:center"><button style="padding:2px 8px;font-size:11px" onclick="toggleLcdStyle()" id="lcdStyleBtn">实物亮底</button><span id="pageLabel" class="pill">HUD</span></span></h2>
+      <canvas id="lcdCanvas" width="160" height="43"></canvas>
+      <div class="row" style="justify-content:center">
+        <button onclick="setPage(0)">键位</button>
+        <button onclick="setPage(1)">音乐</button>
+        <button onclick="setPage(2)">监控</button>
+        <button onclick="setPage(3)">遥测</button>
+        <button onclick="setPage(4)">AI接口</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>实时媒体（SMTC 通用）& 系统状态</h2>
+      <div class="stats">
+        <div class="stat-box">正在播放<b id="mediaTitle" style="font-size:13px">无播放</b><span id="mediaSub">网易云/QQ/Spotify/B站通用</span></div>
+        <div class="stat-box">CPU / 内存<b id="sysStat">--% / --%</b><span id="ramDetail">-- GB</span></div>
+      </div>
+      <div class="row" style="margin-top:8px;margin-bottom:0;justify-content:center">
+        <button onclick="mediaCmd('prev')">⏮ 上一曲 (L3)</button>
+        <button onclick="mediaCmd('play_pause')">⏯ 播放/暂停 (BD)</button>
+        <button onclick="mediaCmd('next')">⏭ 下一曲 (L4)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>LCD 防烧屏护屏 <span id="screenStatePill" class="pill good">正常</span></h2>
+      <div class="row" style="font-size:12px;color:var(--muted)">
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;color:var(--text)">
+          <input type="checkbox" id="spEnabled" onchange="updateScreenProt()" /> 启用自动护屏
+        </label>
+      </div>
+      <div class="row" style="font-size:12px;color:var(--muted)">
+        <span>漂移屏保(秒):</span><input type="number" id="spSaver" min="0" max="3600" style="width:62px" onchange="updateScreenProt()" />
+        <span>降亮(秒):</span><input type="number" id="spDim" min="0" max="7200" style="width:62px" onchange="updateScreenProt()" />
+      </div>
+      <div class="row" style="font-size:12px;color:var(--muted);margin-bottom:0">
+        <span>全熄屏(秒):</span><input type="number" id="spSleep" min="0" max="14400" style="width:62px" onchange="updateScreenProt()" />
+        <span>洗屏(分):</span><input type="number" id="spWash" min="0" max="240" style="width:58px" onchange="updateScreenProt()" />
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>RGB 背光 & G13 硬件色彩校准</h2>
+      <div class="row">
+        <input type="color" id="rgbPicker" value="#00b4ff" oninput="previewPickerRgb()" style="width:44px;height:34px;border:none;background:none;cursor:pointer" />
+        <button class="primary" onclick="applyProfileRgb()">设为当前配置主题色并保存</button>
+      </div>
+      <div class="row" style="font-size:12px">
+        <button onclick="testRgb(255,0,0,'纯红 R')">纯红 R</button>
+        <button onclick="testRgb(0,255,0,'纯绿 G')">纯绿 G</button>
+        <button onclick="testRgb(0,0,255,'纯蓝 B')">纯蓝 B</button>
+        <button onclick="testRgb(255,255,255,'纯白 W')">纯白 W</button>
+        <button onclick="testRgb(255,110,0,'纯橙')">纯橙</button>
+        <button onclick="testRgb(160,0,255,'纯紫')">纯紫</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);display:grid;grid-template-columns:68px 1fr 38px;gap:6px;align-items:center;margin:8px 0">
+        <span>Gamma:</span><input type="range" id="calGamma" min="1.0" max="3.0" step="0.1" oninput="updateRgbCal(true)" /><span id="calGammaVal">2.2</span>
+        <span>红增益 R:</span><input type="range" id="calR" min="0.2" max="1.0" step="0.02" oninput="updateRgbCal(true)" /><span id="calRVal">1.00</span>
+        <span>绿增益 G:</span><input type="range" id="calG" min="0.2" max="1.0" step="0.02" oninput="updateRgbCal(true)" /><span id="calGVal">0.80</span>
+        <span>蓝增益 B:</span><input type="range" id="calB" min="0.2" max="1.0" step="0.02" oninput="updateRgbCal(true)" /><span id="calBVal">0.68</span>
+        <span>总亮度:</span><input type="range" id="calBr" min="10" max="100" step="5" oninput="updateRgbCal(true)" /><span id="calBrVal">100%</span>
+      </div>
+      <div class="row" style="font-size:12px;color:var(--muted);margin-bottom:0">
+        <span>通道顺序:</span>
+        <select id="calOrder" onchange="updateRgbCal(true)">
+          <option value="rgb">RGB (默认)</option>
+          <option value="rbg">RBG</option>
+          <option value="grb">GRB</option>
+          <option value="bgr">BGR</option>
+        </select>
+        <button onclick="resetRgbCal()">恢复推荐校准</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Column: Profile & Visual G13 Keymap Editor -->
+  <div class="card">
+    <h2>
+      <span>配置与可视化改键</span>
+      <span id="securityBadge" class="pill">标准模式</span>
+    </h2>
+    <div class="row">
+      <select id="profileSelect" onchange="onSelectProfile()"></select>
+      <div class="row" style="margin:0" id="layerTabs"></div>
+    </div>
+    <div class="row" style="font-size:13px;color:var(--muted)">
+      <span>摇杆模式:</span>
+      <select id="joyModeSel" onchange="updateProfileMeta()">
+        <option value="wasd">8向 WASD</option>
+        <option value="xinput">XInput 模拟摇杆 (光遇)</option>
+        <option value="shuttle">无级穿梭轮 (Adobe)</option>
+        <option value="disabled">禁用</option>
+      </select>
+      <span>死区:</span>
+      <input type="number" id="deadzoneInp" min="0" max="80" style="width:64px" onchange="updateProfileMeta()" />
+      <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
+        <input type="checkbox" id="pureLockChk" onchange="updateProfileMeta()" /> 纯净 1:1 竞技锁 (OW2)
+      </label>
+    </div>
+
+    <div class="g13-grid" id="keyGrid"></div>
+    <div class="row" id="extraKeys"></div>
+
+    <div class="editor-box">
+      <div class="row" style="margin-bottom:6px">
+        <strong id="editingKeyName">点击上方任意按键进行编辑</strong>
+      </div>
+      <div class="row" style="margin-bottom:0">
+        <label style="font-size:12px">按键动作:</label>
+        <input type="text" id="keyActionInp" placeholder="如 W / Ctrl+Z / MediaPlay / LayerHold:1" style="flex:1" />
+        <label style="font-size:12px">LCD标签(支持中文):</label>
+        <input type="text" id="keyLabelInp" placeholder="如 撤销 / 笔刷" style="width:110px" />
+        <button class="primary" onclick="applyKeyEdit()">应用到键位</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const MAIN_KEYS = [
+  "G1","G2","G3","G4","G5","G6","G7",
+  "G8","G9","G10","G11","G12","G13","G14",
+  null,"G15","G16","G17","G18","G19",null,
+  null,null,"G20","G21","G22",null,null
+];
+const EXTRA_KEYS = ["ThumbLeft","ThumbDown","StickClick"];
+let appConfig = null;
+let curProfileIdx = 0;
+let curLayerIdx = 0;
+let selectedKey = "G1";
+
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.style.display = "block";
+  setTimeout(() => t.style.display = "none", 2200);
+}
+
+async function loadAll() {
+  appConfig = await (await fetch("/api/config")).json();
+  if (!appConfig.screen_protection) {
+    appConfig.screen_protection = { enabled: true, screensaver_secs: 180, dim_secs: 300, sleep_secs: 900, invert_wash_mins: 30 };
+  }
+  const sp = appConfig.screen_protection;
+  document.getElementById("spEnabled").checked = !!sp.enabled;
+  document.getElementById("spSaver").value = sp.screensaver_secs ?? 180;
+  document.getElementById("spDim").value = sp.dim_secs ?? 300;
+  document.getElementById("spSleep").value = sp.sleep_secs ?? 900;
+  document.getElementById("spWash").value = sp.invert_wash_mins ?? 30;
+  if (!appConfig.rgb_calibration) {
+    appConfig.rgb_calibration = { gamma: 2.2, scale_r: 1.0, scale_g: 0.80, scale_b: 0.68, brightness: 100, channel_order: "rgb" };
+  }
+  syncRgbCalUi();
+  document.getElementById("vigemEnableChk").checked = appConfig.enable_virtual_gamepad !== false;
+  const auto = await (await fetch("/api/autostart")).json();
+  document.getElementById("autostartChk").checked = !!auto.enabled;
+  renderProfileSelect();
+  renderEditor();
+}
+
+function updateScreenProt() {
+  appConfig.screen_protection = {
+    enabled: document.getElementById("spEnabled").checked,
+    screensaver_secs: parseInt(document.getElementById("spSaver").value, 10) || 0,
+    dim_secs: parseInt(document.getElementById("spDim").value, 10) || 0,
+    sleep_secs: parseInt(document.getElementById("spSleep").value, 10) || 0,
+    invert_wash_mins: parseInt(document.getElementById("spWash").value, 10) || 0,
+  };
+}
+
+function renderProfileSelect() {
+  const sel = document.getElementById("profileSelect");
+  sel.innerHTML = "";
+  appConfig.profiles.forEach((p, idx) => {
+    const opt = document.createElement("option");
+    opt.value = idx;
+    opt.textContent = `${p.name} (${p.processes.length ? p.processes.join(", ") : "默认"})`;
+    sel.appendChild(opt);
+  });
+  sel.value = curProfileIdx;
+}
+
+function onSelectProfile() {
+  curProfileIdx = parseInt(document.getElementById("profileSelect").value, 10) || 0;
+  curLayerIdx = 0;
+  renderEditor();
+  fetch("/api/profile", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ profile_index: curProfileIdx, layer: 0 }) });
+}
+
+function renderEditor() {
+  const p = appConfig.profiles[curProfileIdx];
+  if (!p) return;
+  if (!p.layers.length) p.layers.push({ name: "BASE", keys: {}, labels: {} });
+  if (curLayerIdx >= p.layers.length) curLayerIdx = 0;
+  const layer = p.layers[curLayerIdx];
+
+  document.getElementById("joyModeSel").value = p.joystick_mode || "wasd";
+  document.getElementById("deadzoneInp").value = p.deadzone ?? 20;
+  document.getElementById("pureLockChk").checked = !!p.pure_one_to_one;
+  const sec = document.getElementById("securityBadge");
+  sec.textContent = p.pure_one_to_one ? "纯净 1:1 竞技锁 (防误判)" : "标准模式";
+  sec.className = p.pure_one_to_one ? "pill warn" : "pill";
+
+  const hex = "#" + p.rgb.map(v => v.toString(16).padStart(2, "0")).join("");
+  document.getElementById("rgbPicker").value = hex;
+
+  const tabs = document.getElementById("layerTabs");
+  tabs.innerHTML = "";
+  p.layers.forEach((l, i) => {
+    const b = document.createElement("button");
+    b.textContent = `M${i+1}: ${l.name}`;
+    if (i === curLayerIdx) b.className = "active";
+    b.onclick = () => { curLayerIdx = i; renderEditor(); };
+    tabs.appendChild(b);
+  });
+
+  const grid = document.getElementById("keyGrid");
+  grid.innerHTML = "";
+  MAIN_KEYS.forEach(k => {
+    if (k === null) {
+      const sp = document.createElement("div");
+      grid.appendChild(sp);
+    } else {
+      grid.appendChild(makeKeyBtn(k, layer));
+    }
+  });
+
+  const extra = document.getElementById("extraKeys");
+  extra.innerHTML = "";
+  EXTRA_KEYS.forEach(k => {
+    const el = makeKeyBtn(k, layer);
+    el.style.minWidth = "110px";
+    extra.appendChild(el);
+  });
+
+  selectKey(selectedKey);
+}
+
+function makeKeyBtn(k, layer) {
+  const d = document.createElement("div");
+  d.className = "gkey" + (k === selectedKey ? " selected" : "");
+  const act = (layer.keys && layer.keys[k]) || "-";
+  const lbl = (layer.labels && layer.labels[k]) || "";
+  d.innerHTML = `<div class="id">${k}</div><div class="act">${act}</div><div class="lbl">${lbl}</div>`;
+  d.onclick = () => { selectedKey = k; renderEditor(); };
+  return d;
+}
+
+function selectKey(k) {
+  const layer = appConfig.profiles[curProfileIdx].layers[curLayerIdx];
+  document.getElementById("editingKeyName").textContent = `正在编辑按键: ${k}`;
+  document.getElementById("keyActionInp").value = (layer.keys && layer.keys[k]) || "";
+  document.getElementById("keyLabelInp").value = (layer.labels && layer.labels[k]) || "";
+}
+
+function applyKeyEdit() {
+  const layer = appConfig.profiles[curProfileIdx].layers[curLayerIdx];
+  const act = document.getElementById("keyActionInp").value.trim();
+  const lbl = document.getElementById("keyLabelInp").value.trim();
+  if (act) layer.keys[selectedKey] = act; else delete layer.keys[selectedKey];
+  if (lbl) layer.labels[selectedKey] = lbl; else delete layer.labels[selectedKey];
+  renderEditor();
+  showToast(`已更新 ${selectedKey}（点击右上角“保存并热重载”生效）`);
+}
+
+function updateProfileMeta() {
+  const p = appConfig.profiles[curProfileIdx];
+  p.joystick_mode = document.getElementById("joyModeSel").value;
+  p.deadzone = parseInt(document.getElementById("deadzoneInp").value, 10) || 20;
+  p.pure_one_to_one = document.getElementById("pureLockChk").checked;
+  renderEditor();
+}
+
+function syncRgbCalUi() {
+  const c = appConfig.rgb_calibration;
+  document.getElementById("calGamma").value = c.gamma;
+  document.getElementById("calGammaVal").textContent = Number(c.gamma).toFixed(1);
+  document.getElementById("calR").value = c.scale_r;
+  document.getElementById("calRVal").textContent = Number(c.scale_r).toFixed(2);
+  document.getElementById("calG").value = c.scale_g;
+  document.getElementById("calGVal").textContent = Number(c.scale_g).toFixed(2);
+  document.getElementById("calB").value = c.scale_b;
+  document.getElementById("calBVal").textContent = Number(c.scale_b).toFixed(2);
+  document.getElementById("calBr").value = c.brightness;
+  document.getElementById("calBrVal").textContent = `${c.brightness}%`;
+  document.getElementById("calOrder").value = c.channel_order || "rgb";
+}
+
+let calSaveTimer = null;
+function updateRgbCal(liveSave) {
+  appConfig.rgb_calibration = {
+    gamma: parseFloat(document.getElementById("calGamma").value) || 2.2,
+    scale_r: parseFloat(document.getElementById("calR").value) || 1.0,
+    scale_g: parseFloat(document.getElementById("calG").value) || 0.80,
+    scale_b: parseFloat(document.getElementById("calB").value) || 0.68,
+    brightness: parseInt(document.getElementById("calBr").value, 10) || 100,
+    channel_order: document.getElementById("calOrder").value || "rgb",
+  };
+  syncRgbCalUi();
+  if (liveSave) {
+    clearTimeout(calSaveTimer);
+    calSaveTimer = setTimeout(() => {
+      fetch("/api/config", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(appConfig) });
+    }, 120);
+  }
+}
+
+function resetRgbCal() {
+  appConfig.rgb_calibration = { gamma: 2.2, scale_r: 1.0, scale_g: 0.80, scale_b: 0.68, brightness: 100, channel_order: "rgb" };
+  syncRgbCalUi();
+  saveConfig();
+}
+
+function previewPickerRgb() {
+  const hex = document.getElementById("rgbPicker").value;
+  const r = parseInt(hex.slice(1,3), 16), g = parseInt(hex.slice(3,5), 16), b = parseInt(hex.slice(5,7), 16);
+  fetch("/rgb/game", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ r, g, b, ttl_ms: 8000, source: "preview" }) });
+}
+
+async function applyProfileRgb() {
+  const hex = document.getElementById("rgbPicker").value;
+  const r = parseInt(hex.slice(1,3), 16), g = parseInt(hex.slice(3,5), 16), b = parseInt(hex.slice(5,7), 16);
+  appConfig.profiles[curProfileIdx].rgb = [r, g, b];
+  await saveConfig();
+  fetch("/rgb/game", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ r, g, b, ttl_ms: 500, source: "preview" }) });
+}
+
+function testRgb(r, g, b, name) {
+  fetch("/rgb/game", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ r, g, b, ttl_ms: 8000, source: "test" }) });
+  showToast(`已测试背光: ${name} (${r},${g},${b})`);
+}
+
+function setPage(p) {
+  fetch("/api/page", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ page: p }) });
+}
+
+async function mediaCmd(cmd) {
+  const r = await (await fetch("/api/media", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ cmd }) })).json();
+  showToast(r.ok ? "媒体指令已直达播放器" : "当前无活跃 SMTC 会话");
+}
+
+async function elevateAdmin() {
+  const r = await (await fetch("/api/elevate", { method: "POST" })).json();
+  if (r.ok) showToast("请在弹出的 UAC 窗口点“是”，驱动将以管理员权限重启...");
+}
+
+function toggleVigemEnable() {
+  appConfig.enable_virtual_gamepad = document.getElementById("vigemEnableChk").checked;
+  saveConfig();
+}
+
+async function saveConfig() {
+  const res = await fetch("/api/config", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(appConfig) });
+  if (res.ok) showToast("已保存到 config.toml 并热重载成功！");
+  else showToast("保存失败: " + await res.text());
+}
+
+document.getElementById("autostartChk").addEventListener("change", async (e) => {
+  await fetch("/api/autostart", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ enabled: e.target.checked }) });
+  showToast(e.target.checked ? "已开启 Win11 开机自启" : "已关闭开机自启");
+});
+
+// Live 160x43 LCD Mirror Loop (dynamically synced with live G13 RGB backlight!)
+const canvas = document.getElementById("lcdCanvas");
+const ctx = canvas.getContext("2d");
+const imgData = ctx.createImageData(160, 43);
+let liveRgb = [0, 180, 255];
+let physicalLcdStyle = true; // true = authentic G13 colored backlight + dark ink pixels
+
+function toggleLcdStyle() {
+  physicalLcdStyle = !physicalLcdStyle;
+  document.getElementById("lcdStyleBtn").textContent = physicalLcdStyle ? "实物亮底" : "深色发光";
+}
+
+async function pollLive() {
+  try {
+    const [stRes, lcdRes] = await Promise.all([fetch("/status"), fetch("/api/lcd")]);
+    if (stRes.ok) {
+      const st = await stRes.json();
+      if (Array.isArray(st.rgb) && st.rgb.length === 3) {
+        liveRgb = st.rgb;
+        const [r, g, b] = liveRgb;
+        canvas.style.borderColor = `rgba(${r},${g},${b},0.65)`;
+        canvas.style.boxShadow = `0 0 20px rgba(${r},${g},${b},0.32)`;
+      }
+      document.getElementById("modePill").textContent = st.transport_mode === "BRG" ? "模式2 硬件桥接" : "模式1 原生HID";
+      document.getElementById("modePill").className = "pill good";
+      const vp = document.getElementById("vigemPill");
+      if (st.vigem_active) { vp.textContent = "XInput: 手柄运行中 ✓"; vp.className = "pill good"; }
+      else if (st.vigem_installed) { vp.textContent = "XInput: 已就绪(待机)"; vp.className = "pill good"; }
+      else { vp.textContent = "XInput: 未装ViGEmBus"; vp.className = "pill warn"; }
+      const adm = document.getElementById("adminPill");
+      if (st.is_admin) { adm.textContent = "管理员权限 ✓"; adm.className = "pill good"; adm.onclick = null; }
+      else { adm.textContent = "普通权限(点此提权以支持光遇按键)"; adm.className = "pill warn"; }
+      const spMap = { active: ["正常显示", "pill good"], screensaver: ["漂移屏保中", "pill"], dimmed: ["20% 低亮护屏", "pill warn"], sleeping: ["已清屏休眠", "pill warn"] };
+      const spInfo = spMap[st.screen_state] || ["正常显示", "pill good"];
+      const spEl = document.getElementById("screenStatePill");
+      spEl.textContent = spInfo[0]; spEl.className = spInfo[1];
+      if (st.media && st.media.active) {
+        document.getElementById("mediaTitle").textContent = (st.media.playing ? "▶ " : "⏸ ") + st.media.title;
+        document.getElementById("mediaSub").textContent = `${st.media.artist || "-"} · ${st.media.source_app}`;
+      } else {
+        document.getElementById("mediaTitle").textContent = "当前无播放媒体";
+        document.getElementById("mediaSub").textContent = "支持网易云/QQ/Spotify/B站";
+      }
+      if (st.sys) {
+        document.getElementById("sysStat").textContent = `CPU ${st.sys.cpu_percent}% · RAM ${st.sys.ram_percent}%`;
+        document.getElementById("ramDetail").textContent = `${st.sys.ram_used_gb.toFixed(1)} / ${st.sys.ram_total_gb.toFixed(1)} GB`;
+      }
+    }
+    if (lcdRes.ok) {
+      const buf = new Uint8Array(await lcdRes.arrayBuffer());
+      if (buf.length === 960) {
+        const [lr, lg, lb] = liveRgb;
+        const isOff = (lr + lg + lb) < 6;
+        // Authentic G13 positive LCD: colored glowing background + dark ink pixels
+        const bgR = isOff ? 6 : (physicalLcdStyle ? Math.round(lr * 0.88 + 12) : Math.round(lr * 0.10 + 4));
+        const bgG = isOff ? 10 : (physicalLcdStyle ? Math.round(lg * 0.88 + 12) : Math.round(lg * 0.10 + 6));
+        const bgB = isOff ? 14 : (physicalLcdStyle ? Math.round(lb * 0.88 + 12) : Math.round(lb * 0.10 + 10));
+        const fgR = isOff ? 35 : (physicalLcdStyle ? Math.round(lr * 0.12) : Math.min(255, Math.round(lr * 1.05 + 25)));
+        const fgG = isOff ? 45 : (physicalLcdStyle ? Math.round(lg * 0.12) : Math.min(255, Math.round(lg * 1.05 + 25)));
+        const fgB = isOff ? 55 : (physicalLcdStyle ? Math.round(lb * 0.12) : Math.min(255, Math.round(lb * 1.05 + 25)));
+
+        for (let y = 0; y < 43; y++) {
+          const band = (y >> 3) * 160;
+          const bit = 1 << (y & 7);
+          for (let x = 0; x < 160; x++) {
+            const on = (buf[band + x] & bit) !== 0;
+            const i = (y * 160 + x) * 4;
+            imgData.data[i]   = on ? fgR : bgR;
+            imgData.data[i+1] = on ? fgG : bgG;
+            imgData.data[i+2] = on ? fgB : bgB;
+            imgData.data[i+3] = 255;
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+    }
+  } catch {}
+}
+
+loadAll();
+setInterval(pollLive, 180);
+</script>
+</body>
+</html>

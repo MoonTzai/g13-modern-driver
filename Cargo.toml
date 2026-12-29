@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/g13-core",
+    "crates/g13-transport",
+    "crates/g13-daemon",
+    "crates/g13-led-proxy",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+embedded-graphics-core = { version = "0.4", default-features = false }
+embedded-graphics = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

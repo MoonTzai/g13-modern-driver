@@ -1,0 +1,323 @@
+http_port = 19130
+
+[screen_protection]
+enabled = true
+screensaver_secs = 180
+dim_secs = 300
+sleep_secs = 900
+invert_wash_mins = 30
+
+[rgb_calibration]
+gamma = 2.200000047683716
+scale_r = 0.4000000059604645
+scale_g = 0.800000011920929
+scale_b = 0.6800000071525574
+brightness = 100
+channel_order = "rgb"
+
+[[profiles]]
+id = "default"
+name = "AI AGENT"
+processes = []
+rgb = [
+    255,
+    255,
+    255,
+]
+pure_one_to_one = false
+joystick_mode = "wasd"
+deadzone = 20
+
+[[profiles.layers]]
+name = "MAIN"
+
+[profiles.layers.keys]
+ThumbDown = "Alt+Tab"
+G22 = "Space"
+G4 = "Ctrl+Z"
+G5 = "Ctrl+Shift+Z"
+ThumbLeft = "Enter"
+G20 = "Ctrl"
+G1 = "Esc"
+G2 = "Ctrl+C"
+G3 = "Ctrl+V"
+G15 = "Shift"
+G7 = "Win+Shift+S"
+G6 = "Win+H"
+
+[profiles.layers.labels]
+G1 = "ESC"
+G2 = "CPY"
+G5 = "RDO"
+G3 = "PST"
+G4 = "UND"
+G7 = "SNP"
+G6 = "VOC"
+
+[[profiles]]
+id = "adobe_ps"
+name = "ADOBE PS"
+processes = ["Photoshop.exe"]
+rgb = [
+    49,
+    168,
+    255,
+]
+pure_one_to_one = false
+joystick_mode = "shuttle"
+deadzone = 18
+shuttle_keys = [
+    "[",
+    "]",
+    "Ctrl+=",
+    "Ctrl+-",
+]
+
+[[profiles.layers]]
+name = "DRAW"
+
+[profiles.layers.keys]
+G7 = "Ctrl+Shift+Z"
+ThumbDown = "LayerHold:1"
+G2 = "E"
+G22 = "Space"
+G5 = "L"
+G1 = "B"
+G15 = "Shift"
+G20 = "Ctrl"
+G4 = "M"
+G6 = "Ctrl+Z"
+G3 = "V"
+
+[profiles.layers.labels]
+G1 = "BRS"
+G4 = "MRQ"
+G3 = "MOV"
+G2 = "ERS"
+G6 = "UND"
+G7 = "RDO"
+G5 = "LSO"
+
+[[profiles.layers]]
+name = "LAYER"
+
+[profiles.layers.keys]
+G5 = "Ctrl+S"
+G3 = "Ctrl+T"
+G2 = "Ctrl+G"
+G4 = "Ctrl+D"
+G1 = "Ctrl+J"
+
+[profiles.layers.labels]
+G3 = "XFM"
+G5 = "SAV"
+G1 = "DUP"
+G2 = "GRP"
+G4 = "DSL"
+
+[[profiles]]
+id = "adobe_pr"
+name = "ADOBE PR"
+processes = [
+    "Adobe Premiere Pro.exe",
+    "AfterFX.exe",
+]
+rgb = [
+    153,
+    153,
+    255,
+]
+pure_one_to_one = false
+joystick_mode = "shuttle"
+deadzone = 18
+shuttle_keys = [
+    "Left",
+    "Right",
+    "=",
+    "-",
+]
+
+[[profiles.layers]]
+name = "EDIT"
+
+[profiles.layers.keys]
+G22 = "Space"
+G2 = "C"
+G5 = "O"
+G4 = "I"
+G6 = "Ctrl+Z"
+G7 = "Ctrl+S"
+G3 = "Ctrl+K"
+G1 = "V"
+
+[profiles.layers.labels]
+G5 = "OUT"
+G6 = "UND"
+G1 = "SEL"
+G7 = "SAV"
+G3 = "CUT"
+G2 = "RZR"
+G4 = "IN"
+
+[[profiles]]
+id = "civ6"
+name = "CIV VI"
+processes = [
+    "CivilizationVI.exe",
+    "CivilizationVI_DX12.exe",
+]
+rgb = [
+    235,
+    175,
+    40,
+]
+pure_one_to_one = false
+joystick_mode = "wasd"
+deadzone = 20
+
+[[profiles.layers]]
+name = "TURN"
+
+[profiles.layers.keys]
+G4 = "E"
+G6 = "Space"
+G3 = "C"
+G1 = "F5"
+G2 = "T"
+G5 = "F"
+G22 = "Enter"
+G7 = "Enter"
+
+[profiles.layers.labels]
+G3 = "CVC"
+G2 = "TCH"
+G4 = "EXP"
+G1 = "QSV"
+G5 = "FRT"
+G7 = "NXT"
+G6 = "SKP"
+
+[[profiles]]
+id = "overwatch"
+name = "OW2 1:1"
+processes = ["Overwatch.exe"]
+rgb = [
+    255,
+    120,
+    0,
+]
+pure_one_to_one = true
+joystick_mode = "wasd"
+deadzone = 22
+
+[[profiles.layers]]
+name = "PURE"
+
+[profiles.layers.keys]
+G22 = "Space"
+G4 = "W"
+G15 = "Shift"
+G10 = "A"
+G6 = "R"
+G5 = "E"
+G1 = "Esc"
+G11 = "S"
+G20 = "Ctrl"
+G3 = "Q"
+ThumbLeft = "V"
+G12 = "D"
+
+[profiles.layers.labels]
+G3 = "ULT"
+G11 = "S"
+G10 = "A"
+G4 = "W"
+G6 = "RLD"
+G12 = "D"
+G5 = "E"
+
+[[profiles]]
+id = "sky"
+name = "SKY COTL"
+processes = ["Sky.exe"]
+rgb = [
+    255,
+    255,
+    255,
+]
+pure_one_to_one = false
+joystick_mode = "xinput"
+deadzone = 18
+
+[[profiles.layers]]
+name = "FLY"
+
+[profiles.layers.keys]
+G4 = "W"
+G7 = "R"
+G11 = "S"
+G10 = "A"
+G22 = "Space"
+G12 = "D"
+G6 = "F"
+G5 = "E"
+G15 = "Shift"
+
+[profiles.layers.labels]
+G6 = "CAL"
+G7 = "GLD"
+G5 = "ACT"
+G4 = "W"
+
+[[profiles.layers]]
+name = "EMOTE"
+
+[profiles.layers.keys]
+G4 = "4"
+G3 = "3"
+G2 = "2"
+G6 = "6"
+G5 = "5"
+G8 = "8"
+G7 = "7"
+G1 = "1"
+
+[profiles.layers.labels]
+
+[[profiles.layers]]
+name = "PIANO"
+
+[profiles.layers.keys]
+G13 = ";"
+G9 = "H"
+G16 = "M"
+G10 = "J"
+G4 = "I"
+G1 = "Esc"
+G5 = "O"
+G2 = "Y"
+G17 = ","
+G19 = "/"
+G15 = "N"
+G18 = "."
+G11 = "K"
+G3 = "U"
+G6 = "P"
+G12 = "L"
+
+[profiles.layers.labels]
+G9 = "6"
+G3 = "2"
+G5 = "4"
+G11 = "1+"
+G16 = "5+"
+G6 = "5"
+G18 = "7+"
+G2 = "1"
+G17 = "6+"
+G4 = "3"
+G13 = "3+"
+G19 = "1++"
+G12 = "2+"
+G15 = "4+"
+G10 = "7"

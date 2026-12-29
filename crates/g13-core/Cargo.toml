@@ -1,0 +1,13 @@
+[package]
+name = "g13-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "no_std core protocol, state machine, joystick processor, LCD framebuffer, and Mode 2 bridge wire protocol for Logitech G13"
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]
+embedded-graphics-core.workspace = true

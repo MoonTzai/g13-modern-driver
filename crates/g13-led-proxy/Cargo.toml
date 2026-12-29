@@ -1,0 +1,16 @@
+[package]
+name = "g13-led-proxy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-latency LogitechLedEnginesWrapper.dll proxy for Civilization VI -> forwards RGB to both original LGS (G710) and G13 daemon via UDP 127.0.0.1:19131"
+
+[lib]
+name = "LogitechLedEnginesWrapper"
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+] }

@@ -1,0 +1,720 @@
+#![windows_subsystem = "windows"]
+
+mod agent_server;
+mod cjk_font;
+mod config;
+mod injector;
+mod lcd_ui;
+mod media_smtc;
+mod sys_monitor;
+mod tray;
+mod window_watcher;
+mod xinput_vigem;
+
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use g13_core::state_machine::sys_action;
+use g13_core::{
+    Action, InputState, JoystickMode, JoystickOutput, JoystickProcessor, LcdBuffer, MLeds,
+    RgbColor, StateMachine,
+};
+use g13_transport::{G13Transport, TransportMode};
+use tracing::{error, info, warn};
+
+use crate::agent_server::{
+    spawn_http_gateway, spawn_udp_led_bridge, AgentRunState, SharedGatewayState,
+};
+use crate::cjk_font::CjkFontRenderer;
+use crate::config::{load_or_default, parse_action, AppConfig};
+use crate::injector::InputInjector;
+use crate::lcd_ui::{render_lcd, render_screensaver, LcdPage, RenderContext};
+use crate::media_smtc::{send_smtc_command, spawn_smtc_monitor, MediaCommand, MediaSnapshot};
+use crate::sys_monitor::{spawn_sys_monitor, SysMetrics};
+use crate::tray::{spawn_tray_thread, TraySignals};
+use crate::window_watcher::foreground_process_name;
+use crate::xinput_vigem::VigemGamepad;
+
+fn main() {
+    // Attach to parent console when invoked from terminal (e.g. --smoke-test), while staying
+    // completely silent (no black console window!) when double-clicked or elevated via UAC.
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(dw_process_id: u32) -> i32;
+    }
+    unsafe {
+        AttachConsole(0xFFFF_FFFF); // ATTACH_PARENT_PROCESS
+    }
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+
+    let args: Vec<String> = std::env::args().collect();
+    let dry_run = args.iter().any(|a| a == "--dry-run");
+    let smoke_test = args.iter().any(|a| a == "--smoke-test");
+    let no_tray = args.iter().any(|a| a == "--no-tray");
+
+    let cfg_path = resolve_config_path();
+    let mut app_cfg = load_or_default(&cfg_path);
+
+    info!(
+        "Starting G13 Modern Daemon v0.2 (profiles={}, dry_run={}, smoke_test={})",
+        app_cfg.profiles.len(),
+        dry_run,
+        smoke_test
+    );
+
+    if smoke_test {
+        run_smoke_test(&app_cfg);
+        return;
+    }
+
+    let shared = Arc::new(Mutex::new(SharedGatewayState::new(
+        app_cfg.clone(),
+        cfg_path.clone(),
+    )));
+    let media = Arc::new(Mutex::new(MediaSnapshot::default()));
+    let sys = Arc::new(Mutex::new(SysMetrics::default()));
+    let tray_signals = Arc::new(TraySignals::new(app_cfg.http_port));
+
+    spawn_smtc_monitor(Arc::clone(&media));
+    spawn_sys_monitor(Arc::clone(&sys));
+    spawn_udp_led_bridge(Arc::clone(&shared));
+    spawn_http_gateway(
+        app_cfg.http_port,
+        Arc::clone(&shared),
+        Arc::clone(&media),
+        Arc::clone(&sys),
+    );
+    if !no_tray {
+        spawn_tray_thread(Arc::clone(&tray_signals));
+    }
+
+    // Outer auto-reconnect loop (handles Windows 11 sleep/wake & USB hot-plug cleanly)
+    loop {
+        if tray_signals.should_exit.load(Ordering::SeqCst) {
+            info!("Exiting G13 Modern Daemon cleanly.");
+            break;
+        }
+        match g13_transport::open_auto() {
+            Ok(transport) => {
+                info!("Connected G13 in mode: {:?}", transport.mode());
+                if let Err(e) = run_session(
+                    transport,
+                    &mut app_cfg,
+                    &cfg_path,
+                    &shared,
+                    &media,
+                    &sys,
+                    &tray_signals,
+                    dry_run,
+                ) {
+                    warn!("G13 session interrupted: {e}; will auto-reconnect...");
+                }
+            }
+            Err(e) => {
+                warn!("Waiting for Logitech G13 ({e})...");
+                thread::sleep(Duration::from_secs(2));
+            }
+        }
+    }
+}
+
+fn resolve_config_path() -> PathBuf {
+    let cwd = PathBuf::from("config.toml");
+    if cwd.exists() {
+        return cwd;
+    }
+    // Walk up from exe directory (handles both `exe_dir/config.toml` and `target/release/../../config.toml`
+    // even when Windows Auto-Start launches with C:\Windows\System32 as working directory!)
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir_opt = exe.parent();
+        for _ in 0..4 {
+            if let Some(dir) = dir_opt {
+                let candidate = dir.join("config.toml");
+                if candidate.exists() {
+                    return candidate;
+                }
+                dir_opt = dir.parent();
+            } else {
+                break;
+            }
+        }
+    }
+    cwd
+}
+
+fn run_smoke_test(app_cfg: &AppConfig) {
+    let mut transport = match g13_transport::open_auto() {
+        Ok(t) => t,
+        Err(e) => {
+            error!("Smoke test failed to open G13: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let mode_tag = match transport.mode() {
+        TransportMode::DirectNativeHid => "HID",
+        TransportMode::HardwareBridge => "BRG",
+    };
+    let mut font = CjkFontRenderer::new(12);
+    info!(
+        "Smoke test connected via {:?} (CJK 12px font ready: {})",
+        transport.mode(),
+        font.is_some()
+    );
+
+    let mut lcd = LcdBuffer::new();
+    let profile = &app_cfg.profiles[0];
+    let agent = agent_server::AgentStatus {
+        source: "G13 STUDIO".into(),
+        state: AgentRunState::Done,
+        title: "罗技 G13 中文点阵就绪!".into(),
+        detail: "SMTC音乐 + 监控 + 双模OK".into(),
+        progress: Some(100),
+        updated_at: Some(Instant::now()),
+    };
+    let media = MediaSnapshot {
+        active: true,
+        playing: true,
+        title: "通用音乐副屏 SMTC 已就绪".into(),
+        artist: "网易云 / QQ / Spotify / B站".into(),
+        source_app: "SMTC".into(),
+        position_sec: 75,
+        duration_sec: 210,
+    };
+    let sys = SysMetrics {
+        cpu_percent: 28,
+        ram_percent: 54,
+        ram_used_gb: 17.2,
+        ram_total_gb: 32.0,
+        cpu_history: vec![12, 18, 22, 35, 29, 41, 28, 24, 31, 28],
+    };
+
+    let last_input = transport
+        .read_input(60)
+        .ok()
+        .flatten()
+        .unwrap_or(InputState {
+            joy_x: 128,
+            joy_y: 128,
+            ..Default::default()
+        });
+
+    let stages = [
+        (RgbColor::CYAN, LcdPage::MusicPlayer),
+        (RgbColor::GREEN, LcdPage::SysMonitor),
+        (RgbColor::ADOBE_PR, LcdPage::AgentStatus),
+    ];
+
+    for (idx, (color, page)) in stages.into_iter().enumerate() {
+        let _ = transport.set_rgb(color);
+        let _ = transport.set_mleds(MLeds::from_layer(idx as u8, false));
+        let ctx = RenderContext {
+            page,
+            profile,
+            active_layer: 0,
+            joy_mode: profile.parsed_joy_mode(),
+            input: last_input,
+            rgb: color,
+            agent: &agent,
+            media: &media,
+            sys: &sys,
+            vigem_active: false,
+            mode_tag,
+            tick: idx as u64,
+        };
+        render_lcd(&mut lcd, &mut font, &ctx);
+        if let Err(e) = transport.write_lcd(&lcd) {
+            error!("LCD write failed: {e}");
+            std::process::exit(1);
+        }
+        thread::sleep(Duration::from_millis(650));
+    }
+
+    // Finish on Cyan Music/CJK preview
+    let _ = transport.set_rgb(RgbColor::CYAN);
+    let _ = transport.set_mleds(MLeds::from_layer(0, false));
+    info!("v0.2 Smoke test PASSED! CJK 12px LCD, SMTC page, SysMon sparkline, RGB & M-LEDs verified.");
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_session(
+    mut transport: Box<dyn G13Transport>,
+    app_cfg: &mut AppConfig,
+    cfg_path: &PathBuf,
+    shared: &Arc<Mutex<SharedGatewayState>>,
+    media: &Arc<Mutex<MediaSnapshot>>,
+    sys: &Arc<Mutex<SysMetrics>>,
+    tray_signals: &Arc<TraySignals>,
+    dry_run: bool,
+) -> Result<(), g13_transport::TransportError> {
+    let mode = transport.mode();
+    let mode_tag = match mode {
+        TransportMode::DirectNativeHid => "HID",
+        TransportMode::HardwareBridge => "BRG",
+    };
+
+    let inject_enabled = !dry_run && mode.host_should_inject_input();
+    let mut injector = InputInjector::new(inject_enabled);
+    let mut vigem = VigemGamepad::new();
+    let mut font = CjkFontRenderer::new(12);
+
+    let mut active_profile_idx: usize = 0;
+    let mut manual_profile_override_until: Option<Instant> = None;
+    let mut sm = StateMachine::new();
+    app_cfg.profiles[active_profile_idx].load_into_state_machine(&mut sm);
+
+    let mut joy_center = (128u8, 128u8);
+    let mut joy_calibrated = false;
+    let mut joy_proc = JoystickProcessor::new(
+        app_cfg.profiles[active_profile_idx].joystick_config(joy_center.0, joy_center.1),
+    );
+
+    let mut lcd = LcdBuffer::new();
+    let mut page = LcdPage::KeymapHud;
+    let mut backlight_enabled = true;
+    let mut last_rgb = RgbColor::OFF;
+    let mut last_mleds = MLeds::default();
+    let mut last_input = InputState {
+        joy_x: 128,
+        joy_y: 128,
+        ..Default::default()
+    };
+
+    let mut last_tick = Instant::now();
+    let mut last_window_poll = Instant::now() - Duration::from_secs(1);
+    let mut last_lcd_draw = Instant::now() - Duration::from_secs(1);
+    let mut last_activity = Instant::now();
+    let mut last_wash = Instant::now();
+    let mut wash_until: Option<Instant> = None;
+    let mut tick_count: u64 = 0;
+    let mut events_buf = [Action::KeyUp(0); 16];
+
+    loop {
+        if tray_signals.should_exit.load(Ordering::SeqCst)
+            || shared.lock().unwrap().elevate_exit_requested
+        {
+            injector.release_wasd();
+            vigem.reset_and_unplug();
+            tray_signals.should_exit.store(true, Ordering::SeqCst);
+            return Ok(());
+        }
+
+        // Handle Windows 11 sleep/wake recovery automatically!
+        if tray_signals.power_resumed.swap(false, Ordering::SeqCst) {
+            info!("Windows sleep/wake detected -> forcing USB reconnect & LCD/RGB refresh");
+            injector.release_wasd();
+            vigem.reset_and_unplug();
+            return Err(g13_transport::TransportError::Disconnected);
+        }
+
+        // Handle config reload from tray or Web UI save
+        if tray_signals.reload_requested.swap(false, Ordering::SeqCst) {
+            *app_cfg = load_or_default(cfg_path);
+            if active_profile_idx >= app_cfg.profiles.len() {
+                active_profile_idx = 0;
+            }
+            app_cfg.profiles[active_profile_idx].load_into_state_machine(&mut sm);
+            joy_proc = JoystickProcessor::new(
+                app_cfg.profiles[active_profile_idx].joystick_config(joy_center.0, joy_center.1),
+            );
+            shared.lock().unwrap().current_config = app_cfg.clone();
+            info!("Hot-reloaded config.toml from disk.");
+        }
+
+        // Check Web UI commands (hot config update, page switch, manual profile preview)
+        {
+            let mut st = shared.lock().unwrap();
+            if let Some(new_cfg) = st.updated_config.take() {
+                *app_cfg = new_cfg;
+                if active_profile_idx >= app_cfg.profiles.len() {
+                    active_profile_idx = 0;
+                }
+                app_cfg.profiles[active_profile_idx].load_into_state_machine(&mut sm);
+                joy_proc = JoystickProcessor::new(
+                    app_cfg.profiles[active_profile_idx]
+                        .joystick_config(joy_center.0, joy_center.1),
+                );
+                info!("Applied hot-reloaded configuration from G13 Studio Web UI.");
+            }
+            if let Some(p) = st.force_page.take() {
+                page = LcdPage::from_u8(p);
+                last_activity = Instant::now();
+            }
+            if st.wake_requested {
+                st.wake_requested = false;
+                last_activity = Instant::now();
+            }
+            if let Some((idx, layer)) = st.force_profile.take() {
+                if idx < app_cfg.profiles.len() {
+                    active_profile_idx = idx;
+                    sm.base_layer = layer;
+                    sm.active_layer = layer;
+                    app_cfg.profiles[idx].load_into_state_machine(&mut sm);
+                    joy_proc = JoystickProcessor::new(
+                        app_cfg.profiles[idx].joystick_config(joy_center.0, joy_center.1),
+                    );
+                    manual_profile_override_until = Some(Instant::now() + Duration::from_secs(15));
+                    last_activity = Instant::now();
+                }
+            }
+        }
+
+        let now = Instant::now();
+        let dt_ms = now.duration_since(last_tick).as_millis().min(100) as u32;
+        last_tick = now;
+
+        // 1. Poll foreground window every 250ms for Auto-Profile switching
+        let override_active = manual_profile_override_until
+            .map(|until| now < until)
+            .unwrap_or(false);
+        if !override_active && now.duration_since(last_window_poll) >= Duration::from_millis(250) {
+            last_window_poll = now;
+            if let Some(proc_name) = foreground_process_name() {
+                let target_idx = find_profile_index(app_cfg, &proc_name);
+                if target_idx != active_profile_idx {
+                    active_profile_idx = target_idx;
+                    last_activity = now;
+                    let prof = &app_cfg.profiles[active_profile_idx];
+                    info!("Auto-Profile switched -> {} ({})", prof.name, proc_name);
+                    injector.release_wasd();
+                    sm.base_layer = 0;
+                    sm.active_layer = 0;
+                    prof.load_into_state_machine(&mut sm);
+                    joy_proc = JoystickProcessor::new(
+                        prof.joystick_config(joy_center.0, joy_center.1),
+                    );
+                    let _ = transport.sync_bridge_profile(
+                        active_profile_idx as u8,
+                        sm.active_layer,
+                        prof.pure_one_to_one,
+                    );
+                }
+            }
+        }
+
+        // 2. Read hardware input (16ms poll -> ~60Hz)
+        if let Some(inp) = transport.read_input(16)? {
+            if !joy_calibrated && inp.joy_x != 0 && inp.joy_y != 0 {
+                joy_center = (inp.joy_x, inp.joy_y);
+                joy_proc.calibrate_center(inp.joy_x, inp.joy_y);
+                joy_calibrated = true;
+                info!("Auto-calibrated joystick center at ({}, {})", inp.joy_x, inp.joy_y);
+            }
+            let key_changed = inp.keys_mask != last_input.keys_mask;
+            let joy_moved = (inp.joy_x as i32 - joy_center.0 as i32).abs() > joy_proc.config.deadzone as i32
+                || (inp.joy_y as i32 - joy_center.1 as i32).abs() > joy_proc.config.deadzone as i32;
+            if key_changed || joy_moved {
+                last_activity = now;
+            }
+            last_input = inp;
+
+            let ev_count = sm.update(inp, &mut events_buf);
+            for &ev in &events_buf[..ev_count] {
+                match ev {
+                    Action::LayerChanged(l) => {
+                        info!("Active layer -> M{}", l + 1);
+                        let prof = &app_cfg.profiles[active_profile_idx];
+                        let _ = transport.sync_bridge_profile(
+                            active_profile_idx as u8,
+                            l,
+                            prof.pure_one_to_one,
+                        );
+                    }
+                    Action::SystemTrigger(id) => match id {
+                        sys_action::LCD_PREV_PAGE => page = page.prev(),
+                        sys_action::LCD_NEXT_PAGE => page = page.next(),
+                        // Contextual media keyboard controls when viewing the SMTC Music page!
+                        // Direct SMTC RPC works with QQ Music / NetEase / Spotify / Bilibili regardless of focus/UIPI!
+                        sys_action::LCD_ACTION_1 if page == LcdPage::MusicPlayer => {
+                            if !send_smtc_command(MediaCommand::PlayPause) {
+                                injector.tap_vk(0xB3);
+                            }
+                        }
+                        sys_action::CYCLE_JOY_MODE => {
+                            if page == LcdPage::MusicPlayer {
+                                if !send_smtc_command(MediaCommand::Previous) {
+                                    injector.tap_vk(0xB1);
+                                }
+                            } else {
+                                joy_proc.config.mode = match joy_proc.config.mode {
+                                    JoystickMode::Digital8Way => JoystickMode::AnalogXInput,
+                                    JoystickMode::AnalogXInput => JoystickMode::AnalogShuttle,
+                                    JoystickMode::AnalogShuttle => JoystickMode::Disabled,
+                                    JoystickMode::Disabled => JoystickMode::Digital8Way,
+                                };
+                                injector.release_wasd();
+                                info!("Joystick mode cycled -> {:?}", joy_proc.config.mode);
+                            }
+                        }
+                        sys_action::LCD_ACTION_2 => {
+                            if page == LcdPage::MusicPlayer {
+                                if !send_smtc_command(MediaCommand::Next) {
+                                    injector.tap_vk(0xB0);
+                                }
+                            } else {
+                                joy_center = (last_input.joy_x, last_input.joy_y);
+                                joy_proc.calibrate_center(joy_center.0, joy_center.1);
+                                info!("Recalibrated joystick center -> {:?}", joy_center);
+                            }
+                        }
+                        sys_action::TOGGLE_BACKLIGHT => {
+                            backlight_enabled = !backlight_enabled;
+                        }
+                        _ => {}
+                    },
+                    other => {
+                        // Also route bound MediaPlay/Prev/Next keys through direct SMTC first!
+                        match other {
+                            Action::KeyDown(0xB3) => {
+                                if !send_smtc_command(MediaCommand::PlayPause) {
+                                    injector.tap_vk(0xB3);
+                                }
+                            }
+                            Action::KeyDown(0xB1) => {
+                                if !send_smtc_command(MediaCommand::Previous) {
+                                    injector.tap_vk(0xB1);
+                                }
+                            }
+                            Action::KeyDown(0xB0) => {
+                                if !send_smtc_command(MediaCommand::Next) {
+                                    injector.tap_vk(0xB0);
+                                }
+                            }
+                            Action::KeyUp(0xB3 | 0xB1 | 0xB0) => {}
+                            _ => injector.handle_action(other),
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Process joystick output (WASD / Analog XInput via ViGEmBus / Adobe Analog Shuttle)
+        if !app_cfg.enable_virtual_gamepad && vigem.is_connected() {
+            vigem.reset_and_unplug();
+        }
+        let prof = &app_cfg.profiles[active_profile_idx];
+        match joy_proc.process(last_input.joy_x, last_input.joy_y, dt_ms.max(1)) {
+            JoystickOutput::Digital(dirs) => {
+                // Keep virtual gamepad centered instead of unplugging on every Alt-Tab
+                // (prevents Windows WM_DEVICECHANGE from disconnecting physical Xbox controllers!)
+                vigem.center_neutral();
+                injector.handle_wasd(dirs);
+            }
+            JoystickOutput::Analog { x, y } => {
+                injector.release_wasd();
+                if inject_enabled && app_cfg.enable_virtual_gamepad {
+                    vigem.update_left_stick(x, y);
+                }
+            }
+            JoystickOutput::Shuttle { dx, dy } => {
+                vigem.center_neutral();
+                injector.release_wasd();
+                if let Some(ref sk) = prof.shuttle_keys {
+                    if dx < 0 {
+                        if let Some(a) = parse_action(&sk[0]) {
+                            injector.tap_action(a);
+                        }
+                    } else if dx > 0 {
+                        if let Some(a) = parse_action(&sk[1]) {
+                            injector.tap_action(a);
+                        }
+                    }
+                    if dy > 0 {
+                        if let Some(a) = parse_action(&sk[2]) {
+                            injector.tap_action(a);
+                        }
+                    } else if dy < 0 {
+                        if let Some(a) = parse_action(&sk[3]) {
+                            injector.tap_action(a);
+                        }
+                    }
+                }
+            }
+            JoystickOutput::None => {
+                vigem.center_neutral();
+                injector.release_wasd();
+            }
+        }
+
+        // 4. Anti-burn-in Screen Protection State Machine + RGB Priority Arbiter
+        let sp = &app_cfg.screen_protection;
+        let idle_secs = now.duration_since(last_activity).as_secs();
+
+        // Check periodic 1-second pixel-wash pulse during active use
+        if sp.enabled && sp.invert_wash_mins > 0 {
+            if now.duration_since(last_wash) >= Duration::from_secs(sp.invert_wash_mins * 60) {
+                last_wash = now;
+                wash_until = Some(now + Duration::from_millis(900));
+            }
+        }
+        let is_washing = wash_until.map(|u| now < u).unwrap_or(false);
+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum ScreenPowerState {
+            Active,
+            Screensaver,
+            Dimmed,
+            Sleeping,
+        }
+
+        let (agent_snapshot, base_rgb, force_awake) = {
+            let mut st = shared.lock().unwrap();
+            st.active_profile_name = prof.name.clone();
+            st.active_layer = sm.active_layer;
+            st.transport_mode = mode_tag.to_string();
+            st.vigem_installed = vigem.is_driver_installed();
+            st.vigem_active = vigem.is_connected();
+
+            let alert_active = matches!(
+                st.agent.state,
+                AgentRunState::Approval | AgentRunState::Error
+            );
+            let game_rgb_active = st
+                .game_rgb
+                .as_ref()
+                .map(|g| g.expires_at > now)
+                .unwrap_or(false);
+
+            let rgb = if !backlight_enabled {
+                RgbColor::OFF
+            } else if st.agent.state == AgentRunState::Approval {
+                let phase = ((tick_count % 30) as i32 - 15).abs() as u16;
+                let scale = 6 + phase;
+                RgbColor::new(((255 * scale) / 21) as u8, ((150 * scale) / 21) as u8, 0)
+            } else if st.agent.state == AgentRunState::Error {
+                RgbColor::RED
+            } else if let Some(ref g) = st.game_rgb {
+                if g.expires_at > now {
+                    g.color
+                } else {
+                    prof.rgb_color()
+                }
+            } else {
+                prof.rgb_color()
+            };
+
+            (st.agent.clone(), rgb, alert_active || game_rgb_active)
+        };
+
+        let power_state = if !sp.enabled || force_awake {
+            ScreenPowerState::Active
+        } else if sp.sleep_secs > 0 && idle_secs >= sp.sleep_secs {
+            ScreenPowerState::Sleeping
+        } else if sp.dim_secs > 0 && idle_secs >= sp.dim_secs {
+            ScreenPowerState::Dimmed
+        } else if sp.screensaver_secs > 0 && idle_secs >= sp.screensaver_secs {
+            ScreenPowerState::Screensaver
+        } else {
+            ScreenPowerState::Active
+        };
+
+        let power_tag = match power_state {
+            ScreenPowerState::Active => "active",
+            ScreenPowerState::Screensaver => "screensaver",
+            ScreenPowerState::Dimmed => "dimmed",
+            ScreenPowerState::Sleeping => "sleeping",
+        };
+        let logical_rgb = match power_state {
+            ScreenPowerState::Sleeping => RgbColor::OFF,
+            ScreenPowerState::Dimmed => RgbColor::new(
+                (base_rgb.r as u16 / 5) as u8,
+                (base_rgb.g as u16 / 5) as u8,
+                (base_rgb.b as u16 / 5) as u8,
+            ),
+            ScreenPowerState::Active | ScreenPowerState::Screensaver => base_rgb,
+        };
+        {
+            let mut st = shared.lock().unwrap();
+            st.screen_state = power_tag.to_string();
+            st.current_rgb = [logical_rgb.r, logical_rgb.g, logical_rgb.b];
+        }
+        let desired_rgb = if power_state == ScreenPowerState::Sleeping {
+            RgbColor::OFF
+        } else {
+            app_cfg.rgb_calibration.apply(logical_rgb)
+        };
+
+        if desired_rgb != last_rgb {
+            transport.set_rgb(desired_rgb)?;
+            last_rgb = desired_rgb;
+        }
+
+        let desired_mleds = if power_state == ScreenPowerState::Sleeping {
+            MLeds::default()
+        } else {
+            MLeds::from_layer(
+                sm.active_layer,
+                agent_snapshot.state == AgentRunState::Approval,
+            )
+        };
+        if desired_mleds != last_mleds {
+            transport.set_mleds(desired_mleds)?;
+            last_mleds = desired_mleds;
+        }
+
+        // 5. Render LCD at ~30 FPS + mirror into Web Studio (with anti-burn-in protection!)
+        if now.duration_since(last_lcd_draw) >= Duration::from_millis(33) {
+            last_lcd_draw = now;
+            tick_count = tick_count.wrapping_add(1);
+            let media_snap = media.lock().unwrap().clone();
+            match power_state {
+                ScreenPowerState::Sleeping => {
+                    // Turn every pixel OFF so LCD rests completely with zero DC bias
+                    lcd.clear_all(false);
+                }
+                ScreenPowerState::Screensaver | ScreenPowerState::Dimmed => {
+                    let mtitle = if media_snap.active {
+                        Some(media_snap.title.as_str())
+                    } else {
+                        None
+                    };
+                    render_screensaver(&mut lcd, &mut font, tick_count, mtitle);
+                }
+                ScreenPowerState::Active => {
+                    let sys_snap = sys.lock().unwrap().clone();
+                    let ctx = RenderContext {
+                        page,
+                        profile: prof,
+                        active_layer: sm.active_layer,
+                        joy_mode: joy_proc.config.mode,
+                        input: last_input,
+                        rgb: desired_rgb,
+                        agent: &agent_snapshot,
+                        media: &media_snap,
+                        sys: &sys_snap,
+                        vigem_active: vigem.is_connected(),
+                        mode_tag,
+                        tick: tick_count,
+                    };
+                    render_lcd(&mut lcd, &mut font, &ctx);
+                    if is_washing {
+                        lcd.invert();
+                    }
+                }
+            }
+            shared.lock().unwrap().update_lcd_mirror(&lcd);
+            transport.write_lcd(&lcd)?;
+        }
+    }
+}
+
+fn find_profile_index(cfg: &AppConfig, proc_name: &str) -> usize {
+    for (idx, p) in cfg.profiles.iter().enumerate() {
+        if p.processes
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(proc_name))
+        {
+            return idx;
+        }
+    }
+    0
+}

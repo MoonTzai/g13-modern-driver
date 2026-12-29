@@ -1,0 +1,75 @@
+# Logitech G13 Modern Dual-Mode Driver v0.2 (Windows 11 + RP2040 Bridge)
+
+专为 Windows 11 打造的罗技 G13 现代化开源驱动、中文 LCD 副屏与硬件桥接套件。采用 **「模式 1（零驱动原生 HID）+ 模式 2（RP2040 硬件桥接）」双模融合架构**，完全隔离 **G710 (`046d:c24d`)**，与官方 LGS 零冲突。
+
+---
+
+## 核心特性（v0.2）
+
+- **零驱动原生直连（无需 Zadig / WinUSB）**：通过 Windows 原生 `hid.dll` 直驱 `046d:c21c`，100% 兼容 Win11 内存完整性（HVCI），自带休眠/唤醒自动重连与重刷机制（彻底告别 LGS 唤醒闪屏假死）。
+- **清晰中文 12px 点阵 LCD + 通用音乐副屏（SMTC）**：
+  - 调用 Windows GDI `SimSun` 12px 原始手工点阵（零外部字体体积），清晰显示中文歌名、中文键位标签与跑马灯滚动。
+  - 接入 Windows **SMTC 系统媒体接口**，像标准多媒体键盘一样**通用支持所有播放器**（网易云音乐、QQ 音乐、Spotify、Apple Music、PotPlayer、foobar2000 以及 Chrome/Edge 网页里的 B 站/YouTube 等）。
+  - 在音乐副屏页面下，屏幕下方实体键自动变身媒体控制器：**`BD` 播放/暂停、`L3` 上一曲、`L4` 下一曲**。
+- **实时系统监控（CPU/RAM + 60 秒波形图）**：低开销 Win32 采集，在 160×43 屏幕上绘制实时 CPU 柱状历史曲线与内存占用。
+- **G13 Studio 图形化控制面板 & 系统托盘开机自启**：
+  - 内置系统托盘图标（双击打开控制面板，右键可一键勾选**开机自启**、热重载配置或退出）。
+  - 浏览器访问 **`http://127.0.0.1:19130/`** 即可使用可视化改键界面、**实时 160×43 LCD 镜像画布**、RGB 调色盘、死区调节与一键保存热重载 `config.toml`。
+- **场景深度适配**：
+  - **Adobe 全系列（PS / PR / AE）**：前台进程自动切换配置与主题色，摇杆变身无级变速穿梭轮（Analog Shuttle），支持 `LayerHold` 瞬时切层 + 中文 HUD。
+  - **《光·遇》PC 版**：原生 **ViGEmBus Xbox 360 (XInput) 模拟左摇杆**（自动按需插拔虚拟手柄）+ **M3 专属 3×5 十五键乐器琴盘层**。
+  - **《文明 6》灯光联动**：附带零延迟代理库 `target\release\LogitechLedEnginesWrapper.dll`，同时把游戏灯光转发给原厂 LGS（保留 G710 灯光）与 G13 守护进程（UDP `127.0.0.1:19131`）。
+  - **《守望先锋 2》**：`pure_one_to_one = true` 纯净 1:1 竞技锁（架构层禁宏防误判）；搭配模式 2 RP2040 盒子可实现纯物理 USB HID 报文输出。
+  - **AI Agent 接口预留**：保留 `http://127.0.0.1:19130/agent/status` 与 `scripts/notify_agent.ps1`，随时对接 Antigravity / Codex / DSH。
+- **模式 2（RP2040 硬件桥接固件）**：完整 TinyUSB + Pico-PIO-USB 源码见 [firmware/g13-bridge-rp2040/README.md](firmware/g13-bridge-rp2040/README.md)。
+
+---
+
+## 快速上手
+
+### 1. 直接启动（带系统托盘 + 控制面板）
+```powershell
+# 正式运行（自动弹出系统托盘，浏览器打开 http://127.0.0.1:19130/）
+.\target\release\g13-daemon.exe
+
+# 安全试运行（不向系统发送按键，仅体验 LCD/音乐/监控/Web控制台）
+.\target\release\g13-daemon.exe --dry-run
+
+# 自动化实机冒烟测试
+.\target\release\g13-daemon.exe --smoke-test
+```
+
+### 2. 开启《光·遇》真 XInput 模拟摇杆（一次性安装微软签名 ViGEmBus）
+```powershell
+winget install -e --id ViGEm.ViGEmBus
+```
+（也可直接从 GitHub Releases 下载官方安装包：`https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0`）
+安装后无需改任何配置，进入《光·遇》或切到 `xinput` 摇杆模式时，`g13-daemon` 会自动接入虚拟 Xbox 360 手柄。
+
+### 3. 开启《文明 6》原汁原味灯光联动（同时保留 G710 灯光）
+1. 找到《文明 6》安装目录下的 `LogitechLedEnginesWrapper.dll`（通常在 `Base\Binaries\Win64Steam\` 或 `Win64EOS\`）。
+2. 将原文件重命名为 **`LogitechLedEnginesWrapper.orig.dll`**（务必保留，用于继续驱动 G710！）。
+3. 将本仓库编译生成的 **`target\release\LogitechLedEnginesWrapper.dll`** 复制到该目录即可。
+
+---
+
+## 实体按键导航（屏幕下方 L1–L4 & BD）
+
+| 按键 | 常规页面 | 音乐副屏页面（SMTC） |
+| :--- | :--- | :--- |
+| **`L1` / `L2`** | 上一页 / 下一页（键位 HUD / 音乐 / 系统监控 / 遥测 / AI 接口） | 上一页 / 下一页 |
+| **`BD`** | 预留动作 | **播放 / 暂停** |
+| **`L3`** | 循环切换摇杆模式（WASD / XInput / Shuttle / 关闭） | **上一曲** |
+| **`L4`** | 一键重新校准摇杆中心点 | **下一曲** |
+| **`M1`–`M3`** | 切换当前配置的 1–3 层键位 | 同左 |
+
+---
+
+## 开源协议与免责声明
+
+本项目基于 **[MIT License](LICENSE)** 开源。
+
+- 本项目为社区独立开发的开源项目，与 Logitech（罗技）及其任何子公司均无关联、未经其授权或背书。
+- 文中提及的 Logitech、G13、G710、LGS、Adobe、Civilization VI、Overwatch 2、Sky: Children of the Light 等商标及名称均归其各自权利人所有。
+- 本仓库不包含任何罗技官方驱动、专有 DLL 或第三方字体文件（中文点阵在运行时调用 Windows 系统 GDI，文明 6 LED 代理为独立实现的转发库）。
+- **关于竞技游戏反作弊**：在《守望先锋 2》等反作弊游戏中使用软件层模拟输入（`SendInput`）仍需用户自行评估风险；建议使用 `pure_one_to_one = true` 纯净 1:1 模式，或升级至模式 2（RP2040 硬件桥接）。

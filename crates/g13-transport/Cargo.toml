@@ -1,0 +1,23 @@
+[package]
+name = "g13-transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Dual-mode Transport HAL for Logitech G13 (Mode 1: Zero-driver Native Windows HID, Mode 2: Hardware USB-to-USB Bridge)"
+
+[dependencies]
+g13-core = { path = "../g13-core" }
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Devices_Communication",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+] }

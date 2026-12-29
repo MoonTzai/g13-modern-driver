@@ -8,6 +8,8 @@ use g13_core::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::market::MarketConfig;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScreenProtectionConfig {
     #[serde(default = "default_true")]
@@ -162,21 +164,29 @@ pub struct AppConfig {
     pub http_port: u16,
     #[serde(default = "default_true")]
     pub enable_virtual_gamepad: bool,
-    /// Default LCD home page shown on startup: "almanac" | "keymap" | "music" | "sys" | "telemetry" | "agent".
+    /// Default LCD home page shown on startup: "almanac" | "keymap" | "music" | "sys" | "market" | "timer" | "bongo" | "clipboard" | "telemetry" | "agent".
     #[serde(default = "default_lcd_page")]
     pub default_page: String,
     /// When true, remember and restore the last active LCD page across restarts/reboots.
     #[serde(default)]
     pub remember_last_page: bool,
-    /// Persisted last active LCD page index (0..5) used when `remember_last_page = true`.
+    /// Persisted last active LCD page index (0..9) used when `remember_last_page = true`.
     #[serde(default = "default_last_page")]
     pub last_page: u8,
+    /// Enabled LCD page indices (0..9). Disabled pages are skipped when pressing L1/L2 on G13.
+    #[serde(default = "default_enabled_pages")]
+    pub enabled_pages: Vec<u8>,
+    /// Default countdown timer duration in seconds (default 300 = 5 minutes).
+    #[serde(default = "default_timer_secs")]
+    pub timer_default_secs: u64,
     #[serde(default)]
     pub screen_protection: ScreenProtectionConfig,
     #[serde(default)]
     pub rgb_calibration: RgbCalibrationConfig,
     #[serde(default)]
     pub almanac: AlmanacConfig,
+    #[serde(default)]
+    pub market: MarketConfig,
     #[serde(default)]
     pub profiles: Vec<ProfileConfig>,
 }
@@ -189,15 +199,65 @@ fn default_last_page() -> u8 {
     2 // Almanac & Weather
 }
 
+fn default_enabled_pages() -> Vec<u8> {
+    (0..10).collect()
+}
+
+fn default_timer_secs() -> u64 {
+    300 // 5 minutes
+}
+
 impl AppConfig {
+    pub fn is_page_enabled(&self, p: u8) -> bool {
+        if self.enabled_pages.is_empty() {
+            return true;
+        }
+        self.enabled_pages.contains(&(p % 10))
+    }
+
+    pub fn next_enabled_page(&self, current: u8) -> u8 {
+        let cur = current % 10;
+        for step in 1..=10 {
+            let cand = (cur + step) % 10;
+            if self.is_page_enabled(cand) {
+                return cand;
+            }
+        }
+        cur
+    }
+
+    pub fn prev_enabled_page(&self, current: u8) -> u8 {
+        let cur = current % 10;
+        for step in 1..=10 {
+            let cand = (cur + 10 - step) % 10;
+            if self.is_page_enabled(cand) {
+                return cand;
+            }
+        }
+        cur
+    }
+
+    pub fn nearest_enabled_page(&self, preferred: u8) -> u8 {
+        let p = preferred % 10;
+        if self.is_page_enabled(p) {
+            p
+        } else {
+            self.next_enabled_page(p)
+        }
+    }
+
     pub fn parsed_default_page_index(&self) -> u8 {
         match self.default_page.trim().to_ascii_lowercase().as_str() {
             "keymap" | "hud" | "0" => 0,
             "music" | "media" | "1" => 1,
             "almanac" | "weather" | "calendar" | "2" => 2,
             "sys" | "monitor" | "3" => 3,
-            "telemetry" | "joy" | "4" => 4,
-            "agent" | "ai" | "5" => 5,
+            "market" | "ticker" | "stock" | "4" => 4,
+            "timer" | "countdown" | "5" => 5,
+            "bongo" | "cat" | "6" => 6,
+            "clipboard" | "clip" | "7" => 7,
+            "telemetry" | "joy" | "8" => 8,
+            "agent" | "ai" | "9" => 9,
             _ => 2, // Default home page: Almanac & Weather
         }
     }
@@ -445,9 +505,12 @@ pub fn default_config() -> AppConfig {
         default_page: default_lcd_page(),
         remember_last_page: false,
         last_page: default_last_page(),
+        enabled_pages: default_enabled_pages(),
+        timer_default_secs: default_timer_secs(),
         screen_protection: ScreenProtectionConfig::default(),
         rgb_calibration: RgbCalibrationConfig::default(),
         almanac: AlmanacConfig::default(),
+        market: MarketConfig::default(),
         profiles: vec![
             ProfileConfig {
                 id: "default".into(),

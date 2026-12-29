@@ -13,10 +13,14 @@ use g13_core::{LcdBuffer, RgbColor, LCD_BYTES};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use crate::bongo_cat::BongoTracker;
 use crate::calendar::{format_custom_calendar, LocalDateTime};
+use crate::clipboard::ClipboardSnapshot;
 use crate::config::AppConfig;
+use crate::market::MarketShared;
 use crate::media_smtc::{send_smtc_command, MediaCommand, MediaSnapshot};
 use crate::sys_monitor::SysMetrics;
+use crate::timer::CountdownTimer;
 use crate::tray::{is_autostart_enabled, is_running_as_admin, relaunch_as_admin, set_autostart};
 use crate::weather::{locate_by_ip, search_city, AlmanacShared};
 
@@ -70,6 +74,7 @@ pub struct SharedGatewayState {
     pub game_rgb: Option<GameRgbOverride>,
     pub active_profile_name: String,
     pub active_layer: u8,
+    pub active_page: u8,
     pub transport_mode: String,
     pub vigem_installed: bool,
     pub vigem_active: bool,
@@ -93,6 +98,7 @@ impl SharedGatewayState {
             game_rgb: None,
             active_profile_name: config.profiles.first().map(|p| p.name.clone()).unwrap_or_default(),
             active_layer: 0,
+            active_page: config.parsed_default_page_index(),
             transport_mode: "HID".into(),
             vigem_installed: false,
             vigem_active: false,
@@ -193,6 +199,17 @@ struct LocatePayload {
     country_code: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct TimerCmdPayload {
+    action: String,
+    #[serde(default)]
+    seconds: Option<u64>,
+    #[serde(default)]
+    auto_start: Option<bool>,
+    #[serde(default)]
+    save_default: Option<bool>,
+}
+
 /// Spawn ultra-fast UDP listener on `127.0.0.1:19131` for `LogitechLedEnginesWrapper.dll` (Civ 6).
 /// Retries briefly on startup so seamless Admin relaunch handover never loses the port.
 pub fn spawn_udp_led_bridge(shared: Arc<Mutex<SharedGatewayState>>) {
@@ -238,12 +255,17 @@ pub fn spawn_udp_led_bridge(shared: Arc<Mutex<SharedGatewayState>>) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_http_gateway(
     port: u16,
     shared: Arc<Mutex<SharedGatewayState>>,
     media: Arc<Mutex<MediaSnapshot>>,
     sys: Arc<Mutex<SysMetrics>>,
     almanac: Arc<AlmanacShared>,
+    market: Arc<MarketShared>,
+    clipboard: Arc<Mutex<ClipboardSnapshot>>,
+    bongo: Arc<BongoTracker>,
+    timer: Arc<CountdownTimer>,
 ) {
     thread::spawn(move || {
         let addr = format!("127.0.0.1:{port}");
@@ -295,6 +317,10 @@ pub fn spawn_http_gateway(
                     let s = sys.lock().unwrap().clone();
                     let w = almanac.weather.lock().unwrap().clone();
                     let alm_cfg = almanac.config.lock().unwrap().clone();
+                    let mkt = market.snapshot.lock().unwrap().clone();
+                    let clip = clipboard.lock().unwrap().clone();
+                    let bng = bongo.snapshot();
+                    let tmr = timer.tick_and_snapshot();
                     let dt = LocalDateTime::now_with_offset(w.utc_offset_seconds);
                     let custom_cal = format_custom_calendar(
                         &dt,
@@ -311,6 +337,7 @@ pub fn spawn_http_gateway(
                         "transport_mode": st.transport_mode,
                         "profile": st.active_profile_name,
                         "layer": st.active_layer,
+                        "page": st.active_page,
                         "vigem_installed": st.vigem_installed,
                         "vigem_active": st.vigem_active,
                         "is_admin": st.is_admin,
@@ -321,6 +348,10 @@ pub fn spawn_http_gateway(
                         "game_rgb_source": active_game_rgb,
                         "media": m,
                         "sys": s,
+                        "market": mkt,
+                        "clipboard": clip,
+                        "bongo": bng,
+                        "timer": tmr,
                         "almanac": {
                             "configured": alm_cfg.configured,
                             "calendar_mode": alm_cfg.calendar_mode,
@@ -374,6 +405,7 @@ pub fn spawn_http_gateway(
                         st.current_config = new_cfg.clone();
                         st.updated_config = Some(new_cfg.clone());
                         almanac.update_config(new_cfg.almanac);
+                        market.update_config(new_cfg.market);
                         let _ = req.respond(
                             tiny_http::Response::from_string(r#"{"ok":true}"#)
                                 .with_header(json_header()),
@@ -494,6 +526,50 @@ pub fn spawn_http_gateway(
                 continue;
             }
 
+            if method == "POST" && url == "/api/market/refresh" {
+                market.trigger_refresh();
+                let _ = req.respond(
+                    tiny_http::Response::from_string(r#"{"ok":true}"#).with_header(json_header()),
+                );
+                continue;
+            }
+
+            if method == "POST" && url == "/api/timer" {
+                let mut body = String::new();
+                let _ = req.as_reader().read_to_string(&mut body);
+                let resp = match serde_json::from_str::<TimerCmdPayload>(&body) {
+                    Ok(p) => {
+                        match p.action.as_str() {
+                            "toggle" => timer.toggle_start_pause(),
+                            "reset" => timer.reset(),
+                            "add" => timer.add_seconds(p.seconds.unwrap_or(60)),
+                            "set" => {
+                                let s = p.seconds.unwrap_or(300).clamp(5, 24 * 3600);
+                                timer.set_duration(s, p.auto_start.unwrap_or(false));
+                                if p.save_default.unwrap_or(true) {
+                                    let mut st = shared.lock().unwrap();
+                                    st.current_config.timer_default_secs = s;
+                                    if let Ok(toml_text) = toml::to_string_pretty(&st.current_config) {
+                                        let _ = fs::write(&st.config_path, toml_text);
+                                    }
+                                    st.updated_config = Some(st.current_config.clone());
+                                }
+                            }
+                            _ => {}
+                        }
+                        {
+                            let mut st = shared.lock().unwrap();
+                            st.wake_requested = true;
+                        }
+                        let snap = timer.tick_and_snapshot();
+                        serde_json::json!({ "ok": true, "timer": snap }).to_string()
+                    }
+                    Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+                };
+                let _ = req.respond(tiny_http::Response::from_string(resp).with_header(json_header()));
+                continue;
+            }
+
             if method == "POST" && url == "/api/media" {
                 let mut body = String::new();
                 let _ = req.as_reader().read_to_string(&mut body);
@@ -553,7 +629,7 @@ pub fn spawn_http_gateway(
                             updated_at: Some(Instant::now()),
                         };
                         if needs_attention {
-                            st.force_page = Some(5);
+                            st.force_page = Some(9);
                         }
                         let _ = req.respond(
                             tiny_http::Response::from_string(r#"{"ok":true}"#)

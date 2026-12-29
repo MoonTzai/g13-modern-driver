@@ -352,8 +352,8 @@ fn to_wide_nul(s: &str) -> Vec<u16> {
 }
 
 /// Minimal HTTPS GET via Windows built-in `winhttp.dll` (automatically uses Windows system proxy & TLS!).
-fn winhttp_get(host: &str, path: &str) -> Result<String, String> {
-    let ua = to_wide_nul("G13-Modern-Driver/0.2");
+pub(crate) fn winhttp_get(host: &str, path: &str) -> Result<String, String> {
+    let ua = to_wide_nul("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
     let host_w = to_wide_nul(host);
     let path_w = to_wide_nul(path);
     let method_w = to_wide_nul("GET");
@@ -432,7 +432,7 @@ fn winhttp_get(host: &str, path: &str) -> Result<String, String> {
     }
 }
 
-fn url_encode(s: &str) -> String {
+pub(crate) fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {

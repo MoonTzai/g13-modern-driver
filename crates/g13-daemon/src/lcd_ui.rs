@@ -1,11 +1,15 @@
 //! Multi-page 160x43 monochrome LCD renderer with razor-sharp 12px CJK pixel font!
 //! Pages (cycled via L1/L2 or Web Studio):
 //! - Page 0: Dynamic Keymap HUD (supports Chinese labels, OW2 1:1 badge, Sky 3x5 Piano)
-//! - Page 1: Universal Music Player (Windows SMTC — NetEase/QQ/Spotify/Bilibili/Edge/PotPlayer!)
+//! - Page 1: Universal Music Player + Real-time 20-Band WASAPI Audio Spectrum!
 //! - Page 2: Almanac & Local Weather (Date, Local Clock, Lunar/Regional Calendar, Live Weather + 14x14 Icon)
-//! - Page 3: System Monitor (CPU % + 60s rolling sparkline graph + RAM GB/%)
-//! - Page 4: Live Joystick & Key Telemetry (visual stick crosshair + mode + ViGEm status)
-//! - Page 5: AI Agent Status Interface (Antigravity/Codex/DSH hook + approval alert)
+//! - Page 3: System Monitor (CPU %, RAM %, NVIDIA GPU Temp/%, Live Net Down/Up, 60s CPU Sparkline)
+//! - Page 4: Custom Market Ticker (Stocks, Gold, FX auto-rotating quotes)
+//! - Page 5: Countdown Timer (default 5:00, Web-configurable, BD Start/Pause, L3 Reset, L4 +1m)
+//! - Page 6: Bongo Cat + Today's Keystroke Counter & Live KPM
+//! - Page 7: Live Clipboard Text Preview (latest snippets)
+//! - Page 8: Live Joystick & Key Telemetry (visual stick crosshair + mode + ViGEm status)
+//! - Page 9: AI Agent Status Interface (Antigravity/Codex/DSH hook + approval alert)
 
 use embedded_graphics::{
     mono_font::{ascii::FONT_5X7, ascii::FONT_6X10, MonoTextStyle},
@@ -19,11 +23,16 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use g13_core::{G13Key, InputState, JoystickMode, LcdBuffer, RgbColor};
 
 use crate::agent_server::{AgentRunState, AgentStatus};
+use crate::audio_spectrum::{AudioSpectrum, SPECTRUM_BANDS};
+use crate::bongo_cat::{BongoPaw, BongoSnapshot};
 use crate::calendar::{format_custom_calendar, LocalDateTime};
 use crate::cjk_font::CjkFontRenderer;
+use crate::clipboard::ClipboardSnapshot;
 use crate::config::{AlmanacConfig, ProfileConfig};
+use crate::market::MarketSnapshot;
 use crate::media_smtc::MediaSnapshot;
 use crate::sys_monitor::SysMetrics;
+use crate::timer::{TimerSnapshot, TimerState};
 use crate::weather::{WeatherKind, WeatherSnapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,28 +42,38 @@ pub enum LcdPage {
     MusicPlayer = 1,
     AlmanacWeather = 2,
     SysMonitor = 3,
-    Telemetry = 4,
-    AgentStatus = 5,
+    MarketTicker = 4,
+    Timer = 5,
+    BongoCat = 6,
+    Clipboard = 7,
+    Telemetry = 8,
+    AgentStatus = 9,
 }
 
 impl LcdPage {
+    pub const COUNT: u8 = 10;
+
     pub fn from_u8(v: u8) -> Self {
-        match v % 6 {
+        match v % Self::COUNT {
             0 => Self::KeymapHud,
             1 => Self::MusicPlayer,
             2 => Self::AlmanacWeather,
             3 => Self::SysMonitor,
-            4 => Self::Telemetry,
+            4 => Self::MarketTicker,
+            5 => Self::Timer,
+            6 => Self::BongoCat,
+            7 => Self::Clipboard,
+            8 => Self::Telemetry,
             _ => Self::AgentStatus,
         }
     }
 
     pub fn next(self) -> Self {
-        Self::from_u8((self as u8 + 1) % 6)
+        Self::from_u8((self as u8 + 1) % Self::COUNT)
     }
 
     pub fn prev(self) -> Self {
-        Self::from_u8((self as u8 + 5) % 6)
+        Self::from_u8((self as u8 + Self::COUNT - 1) % Self::COUNT)
     }
 }
 
@@ -67,9 +86,14 @@ pub struct RenderContext<'a> {
     pub rgb: RgbColor,
     pub agent: &'a AgentStatus,
     pub media: &'a MediaSnapshot,
+    pub spectrum: &'a AudioSpectrum,
     pub sys: &'a SysMetrics,
     pub weather: &'a WeatherSnapshot,
     pub almanac_cfg: &'a AlmanacConfig,
+    pub market: &'a MarketSnapshot,
+    pub timer: &'a TimerSnapshot,
+    pub bongo: &'a BongoSnapshot,
+    pub clipboard: &'a ClipboardSnapshot,
     pub vigem_active: bool,
     pub mode_tag: &'a str,
     pub tick: u64,
@@ -87,6 +111,10 @@ pub fn render_lcd(
         LcdPage::MusicPlayer => render_music_page(lcd, font, ctx),
         LcdPage::AlmanacWeather => render_almanac_page(lcd, font, ctx),
         LcdPage::SysMonitor => render_sys_page(lcd, ctx),
+        LcdPage::MarketTicker => render_market_page(lcd, font, ctx),
+        LcdPage::Timer => render_timer_page(lcd, ctx),
+        LcdPage::BongoCat => render_bongo_page(lcd, ctx),
+        LcdPage::Clipboard => render_clipboard_page(lcd, font, ctx),
         LcdPage::Telemetry => render_telemetry_page(lcd, ctx),
         LcdPage::AgentStatus => render_agent_page(lcd, font, ctx),
     }
@@ -105,12 +133,22 @@ pub fn render_screensaver(
     let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
     unsafe { GetLocalTime(&mut st) };
 
-    let time_txt = format!("{:02}:{:02}:{:02}", st.wHour, st.wMinute, st.wSecond);
+    let time_txt = format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond
+    );
     let sub_txt = match media_title {
         Some(t) if !t.trim().is_empty() => t.trim().to_string(),
-        _ => format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay),
+        _ => {
+            let wd = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+                .get(st.wDayOfWeek as usize)
+                .copied()
+                .unwrap_or("");
+            format!("Logitech G13 · {wd}")
+        }
     };
 
+    let clock_w = (time_txt.len() as i32) * 6;
     let sub_w = if sub_txt.is_ascii() {
         (sub_txt.len() as i32) * 5
     } else if let Some(ref mut f) = font {
@@ -119,7 +157,7 @@ pub fn render_screensaver(
         48
     };
     let needs_marquee = sub_w > 156;
-    let block_w = sub_w.clamp(48, 156);
+    let block_w = sub_w.max(clock_w).clamp(48, 156);
     let block_h = if sub_txt.is_ascii() { 20 } else { 24 };
 
     // Smooth triangle-wave bounce across screen (moves ~1px every 6 ticks = 5px/s)
@@ -132,7 +170,7 @@ pub fn render_screensaver(
     let big = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
     let small = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
     let clock_x = if needs_marquee {
-        triangle_wave(step, (160 - 50).max(1))
+        triangle_wave(step, (160 - clock_w).max(1))
     } else {
         bx
     };
@@ -302,17 +340,17 @@ fn render_music_page(
     ctx: &RenderContext<'_>,
 ) {
     let status_tag = if !ctx.media.active {
-        "IDLE"
+        if ctx.spectrum.active { "LIVE EQ" } else { "IDLE" }
     } else if ctx.media.playing {
-        "PLAY"
+        if ctx.spectrum.active { "PLAY EQ" } else { "PLAY" }
     } else {
         "PAUSE"
     };
-    draw_header(lcd, "MEDIA SMTC", status_tag);
+    draw_header(lcd, "MEDIA & SPECTRUM", status_tag);
 
     let style = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
 
-    if !ctx.media.active {
+    if !ctx.media.active && !ctx.spectrum.active {
         if let Some(ref mut f) = font {
             f.draw_text_clipped(lcd, "未检测到播放中的媒体", 16, 15, 2, 156, true);
         } else {
@@ -322,58 +360,103 @@ fn render_music_page(
         return;
     }
 
-    // Play/Pause icon on left (x=3..11, y=14..22)
+    if !ctx.media.active && ctx.spectrum.active {
+        // Pure real-time WASAPI audio visualizer mode (games / videos / browser audio without SMTC)
+        if let Some(ref mut f) = font {
+            f.draw_text_clipped(lcd, "实时音频频谱 (WASAPI)", 16, 11, 2, 156, true);
+        } else {
+            let _ = Text::new("LIVE AUDIO SPECTRUM", Point::new(28, 19), style).draw(lcd);
+        }
+        draw_spectrum_bars(lcd, &ctx.spectrum.bands, 24, 41);
+        return;
+    }
+
+    // Play/Pause icon on left (x=3..11, y=13..21)
     if ctx.media.playing {
         for i in 0..5 {
-            let _ = Line::new(Point::new(3 + i, 14 + i), Point::new(3 + i, 22 - i))
+            let _ = Line::new(Point::new(3 + i, 13 + i), Point::new(3 + i, 21 - i))
                 .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
                 .draw(lcd);
         }
     } else {
-        let _ = Rectangle::new(Point::new(3, 14), Size::new(2, 9))
+        let _ = Rectangle::new(Point::new(3, 13), Size::new(2, 9))
             .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
             .draw(lcd);
-        let _ = Rectangle::new(Point::new(7, 14), Size::new(2, 9))
+        let _ = Rectangle::new(Point::new(7, 13), Size::new(2, 9))
             .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
             .draw(lcd);
     }
 
     // Song title (12px crisp CJK scrolling marquee!)
     if let Some(ref mut f) = font {
-        f.draw_marquee(lcd, &ctx.media.title, 13, 12, 145, ctx.tick, true);
-        let sub = if ctx.media.artist.is_empty() {
-            ctx.media.source_app.clone()
-        } else {
-            format!("{} - {}", ctx.media.artist, ctx.media.source_app)
-        };
-        f.draw_marquee(lcd, &sub, 2, 24, 156, ctx.tick, true);
+        f.draw_marquee(lcd, &ctx.media.title, 13, 11, 145, ctx.tick, true);
     } else {
-        let _ = Text::new(&truncate_ascii(&ctx.media.title, 26), Point::new(13, 21), style).draw(lcd);
-        let _ = Text::new(&truncate_ascii(&ctx.media.artist, 28), Point::new(2, 31), style).draw(lcd);
+        let _ = Text::new(&truncate_ascii(&ctx.media.title, 26), Point::new(13, 20), style).draw(lcd);
     }
 
-    // Timeline progress bar + mm:ss at bottom (y=36..42)
-    let time_str = format!(
-        "{:02}:{:02}/{:02}:{:02}",
-        ctx.media.position_sec / 60,
-        ctx.media.position_sec % 60,
-        ctx.media.duration_sec / 60,
-        ctx.media.duration_sec % 60
-    );
-    let _ = Text::new(&time_str, Point::new(2, 42), style).draw(lcd);
+    if ctx.spectrum.active {
+        // 20-band real-time bouncing spectrum bars (y=24..38, 15px height!)
+        draw_spectrum_bars(lcd, &ctx.spectrum.bands, 24, 38);
 
-    let bar_x = 64;
-    let bar_w = 94u32;
-    let _ = Rectangle::new(Point::new(bar_x, 37), Size::new(bar_w, 5))
-        .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
-        .draw(lcd);
-    if let Some(pct) = ctx.media.progress_percent() {
-        let fill = ((pct as u32) * (bar_w - 2)) / 100;
-        if fill > 0 {
-            let _ = Rectangle::new(Point::new(bar_x + 1, 38), Size::new(fill, 3))
-                .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
-                .draw(lcd);
+        // Sleek full-width 3px progress bar at very bottom (y=40..42)
+        let _ = Rectangle::new(Point::new(2, 40), Size::new(156, 3))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+            .draw(lcd);
+        if let Some(pct) = ctx.media.progress_percent() {
+            let fill = ((pct as u32) * 154) / 100;
+            if fill > 0 {
+                let _ = Line::new(Point::new(3, 41), Point::new(3 + fill as i32 - 1, 41))
+                    .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+                    .draw(lcd);
+            }
         }
+    } else {
+        // Quiet / paused fallback: show artist + player + mm:ss progress bar
+        if let Some(ref mut f) = font {
+            let sub = if ctx.media.artist.is_empty() {
+                ctx.media.source_app.clone()
+            } else {
+                format!("{} - {}", ctx.media.artist, ctx.media.source_app)
+            };
+            f.draw_marquee(lcd, &sub, 2, 24, 156, ctx.tick, true);
+        } else {
+            let _ = Text::new(&truncate_ascii(&ctx.media.artist, 28), Point::new(2, 31), style).draw(lcd);
+        }
+
+        let time_str = format!(
+            "{:02}:{:02}/{:02}:{:02}",
+            ctx.media.position_sec / 60,
+            ctx.media.position_sec % 60,
+            ctx.media.duration_sec / 60,
+            ctx.media.duration_sec % 60
+        );
+        let _ = Text::new(&time_str, Point::new(2, 42), style).draw(lcd);
+
+        let bar_x = 64;
+        let bar_w = 94u32;
+        let _ = Rectangle::new(Point::new(bar_x, 37), Size::new(bar_w, 5))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+            .draw(lcd);
+        if let Some(pct) = ctx.media.progress_percent() {
+            let fill = ((pct as u32) * (bar_w - 2)) / 100;
+            if fill > 0 {
+                let _ = Rectangle::new(Point::new(bar_x + 1, 38), Size::new(fill, 3))
+                    .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
+                    .draw(lcd);
+            }
+        }
+    }
+}
+
+fn draw_spectrum_bars(lcd: &mut LcdBuffer, bands: &[u8; SPECTRUM_BANDS], top_y: i32, bottom_y: i32) {
+    let max_h = (bottom_y - top_y + 1).max(1);
+    for (i, &val) in bands.iter().enumerate() {
+        let h = ((val as i32) * max_h / 100).clamp(1, max_h);
+        let x = 2 + (i as i32) * 8;
+        let y = bottom_y - h + 1;
+        let _ = Rectangle::new(Point::new(x, y), Size::new(6, h as u32))
+            .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
+            .draw(lcd);
     }
 }
 
@@ -594,28 +677,65 @@ fn draw_weather_icon(lcd: &mut LcdBuffer, ox: usize, oy: usize, kind: WeatherKin
 }
 
 fn render_sys_page(lcd: &mut LcdBuffer, ctx: &RenderContext<'_>) {
-    let right = format!("CPU {:2}%", ctx.sys.cpu_percent);
-    draw_header(lcd, "SYSTEM MONITOR", &right);
+    let right = match (ctx.sys.cpu_temp_c, ctx.sys.gpu_available) {
+        (Some(ct), true) => format!("C:{ct} G:{}", ctx.sys.gpu_temp_c),
+        (Some(ct), false) => format!("CPU {ct}C"),
+        (None, true) => format!("GPU {:2}C", ctx.sys.gpu_temp_c),
+        (None, false) => format!("CPU {:2}%", ctx.sys.cpu_percent),
+    };
+    draw_header(lcd, "SYS / TEMP / FAN", &right);
 
     let style = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
 
-    // Left panel: CPU & RAM bars
-    let cpu_txt = format!("CPU:{:3}%", ctx.sys.cpu_percent);
-    let ram_txt = format!("RAM:{:3}%", ctx.sys.ram_percent);
-    let gb_txt = format!("{:.1}/{:.0}G", ctx.sys.ram_used_gb, ctx.sys.ram_total_gb);
+    // Left panel (x=2..92): CPU %/Temp, GPU %/Temp (or RAM), RAM + Fan RPM/%
+    if let Some(ct) = ctx.sys.cpu_temp_c {
+        let cpu_txt = format!("CPU:{:2}% {:2}C", ctx.sys.cpu_percent, ct);
+        let _ = Text::new(&cpu_txt, Point::new(2, 18), style).draw(lcd);
+        draw_mini_bar(lcd, 60, 13, 32, 5, ctx.sys.cpu_percent);
+    } else {
+        let cpu_txt = format!("CPU:{:3}%", ctx.sys.cpu_percent);
+        let _ = Text::new(&cpu_txt, Point::new(2, 18), style).draw(lcd);
+        draw_mini_bar(lcd, 44, 13, 48, 5, ctx.sys.cpu_percent);
+    }
 
-    let _ = Text::new(&cpu_txt, Point::new(2, 19), style).draw(lcd);
-    draw_mini_bar(lcd, 2, 21, 56, 4, ctx.sys.cpu_percent);
+    if ctx.sys.gpu_available {
+        let gpu_txt = format!("GPU:{:2}% {:2}C", ctx.sys.gpu_percent, ctx.sys.gpu_temp_c);
+        let _ = Text::new(&gpu_txt, Point::new(2, 26), style).draw(lcd);
+        draw_mini_bar(lcd, 60, 21, 32, 5, ctx.sys.gpu_percent);
+    } else {
+        let ram_txt = format!("RAM:{:3}%", ctx.sys.ram_percent);
+        let _ = Text::new(&ram_txt, Point::new(2, 26), style).draw(lcd);
+        draw_mini_bar(lcd, 44, 21, 48, 5, ctx.sys.ram_percent);
+    }
 
-    let _ = Text::new(&ram_txt, Point::new(2, 33), style).draw(lcd);
-    draw_mini_bar(lcd, 2, 35, 56, 4, ctx.sys.ram_percent);
-    let _ = Text::new(&gb_txt, Point::new(62, 41), style).draw(lcd);
+    let row3_txt = if let Some(rpm) = ctx.sys.fan_rpm {
+        format!("RAM:{:2}% F:{}", ctx.sys.ram_percent, rpm)
+    } else if let Some(gfan) = ctx.sys.gpu_fan_pct {
+        format!("RAM:{:2}% FAN:{:2}%", ctx.sys.ram_percent, gfan)
+    } else {
+        format!(
+            "RAM:{:2}% {:.0}/{:.0}G",
+            ctx.sys.ram_percent, ctx.sys.ram_used_gb, ctx.sys.ram_total_gb
+        )
+    };
+    let _ = Text::new(&truncate_ascii(&row3_txt, 18), Point::new(2, 34), style).draw(lcd);
 
-    // Right panel: 60-second CPU sparkline graph (x=64..157, y=13..34)
-    let gx = 64i32;
-    let gy = 13i32;
-    let gw = 94i32;
-    let gh = 21i32;
+    // Bottom full-width row: Live Network Speed + RAM GB summary
+    let net_txt = format!(
+        "D:{} U:{}",
+        format_net_speed(ctx.sys.net_down_kbps),
+        format_net_speed(ctx.sys.net_up_kbps)
+    );
+    let _ = Text::new(&truncate_ascii(&net_txt, 20), Point::new(2, 42), style).draw(lcd);
+    let gb_txt = format!("{:.0}/{:.0}G", ctx.sys.ram_used_gb, ctx.sys.ram_total_gb);
+    let x = (158 - (gb_txt.len() as i32 * 5)).max(106);
+    let _ = Text::new(&gb_txt, Point::new(x, 42), style).draw(lcd);
+
+    // Right panel: 60-second CPU sparkline graph (x=96..158, y=12..34)
+    let gx = 96i32;
+    let gy = 12i32;
+    let gw = 62i32;
+    let gh = 22i32;
     let _ = Rectangle::new(Point::new(gx, gy), Size::new(gw as u32, gh as u32))
         .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
         .draw(lcd);
@@ -635,6 +755,308 @@ fn render_sys_page(lcd: &mut LcdBuffer, ctx: &RenderContext<'_>) {
             .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
             .draw(lcd);
         }
+    }
+}
+
+fn format_net_speed(kbps: f32) -> String {
+    if kbps >= 1024.0 {
+        format!("{:.1}M", kbps / 1024.0)
+    } else if kbps >= 10.0 {
+        format!("{:.0}K", kbps)
+    } else {
+        format!("{:.1}K", kbps)
+    }
+}
+
+fn render_market_page(
+    lcd: &mut LcdBuffer,
+    font: &mut Option<CjkFontRenderer>,
+    ctx: &RenderContext<'_>,
+) {
+    let quotes = &ctx.market.quotes;
+    let total_pages = (quotes.len() + 1) / 2;
+    let cur_sub = if total_pages > 1 {
+        ((ctx.tick / 120) as usize) % total_pages
+    } else {
+        0
+    };
+    let right = if total_pages > 1 {
+        format!("{}/{} {}", cur_sub + 1, total_pages, truncate_ascii(&ctx.market.updated_at, 5))
+    } else if !ctx.market.updated_at.is_empty() {
+        ctx.market.updated_at.clone()
+    } else {
+        "SYNC...".into()
+    };
+    draw_header(lcd, "MARKET TICKER", &right);
+
+    let style = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
+    if quotes.is_empty() {
+        if let Some(ref mut f) = font {
+            f.draw_text_clipped(lcd, "正在拉取自选行情...", 18, 15, 2, 156, true);
+        } else {
+            let _ = Text::new("Loading market quotes...", Point::new(14, 22), style).draw(lcd);
+        }
+        let _ = Text::new("BD/L4:Refresh  Web:Edit", Point::new(18, 39), style).draw(lcd);
+        return;
+    }
+
+    let start_idx = cur_sub * 2;
+    for row in 0..2 {
+        let Some(q) = quotes.get(start_idx + row) else {
+            break;
+        };
+        let row_y = 12 + (row as i32) * 15;
+        if let Some(ref mut f) = font {
+            f.draw_text_clipped(lcd, &q.label, 2, row_y, 2, 58, true);
+        } else {
+            let _ = Text::new(&truncate_ascii(&q.label, 10), Point::new(2, row_y + 9), style).draw(lcd);
+        }
+
+        let val_txt = if q.ok {
+            let p_str = if q.price >= 1000.0 {
+                format!("{:.1}", q.price)
+            } else if q.price >= 10.0 {
+                format!("{:.2}", q.price)
+            } else {
+                format!("{:.3}", q.price)
+            };
+            format!("{:>8} {:+.2}%", p_str, q.change_pct)
+        } else {
+            "  ERR / RETRY".into()
+        };
+        let tx = (158 - (val_txt.len() as i32 * 5)).max(62);
+        let _ = Text::new(&val_txt, Point::new(tx, row_y + 9), style).draw(lcd);
+    }
+}
+
+fn render_timer_page(lcd: &mut LcdBuffer, ctx: &RenderContext<'_>) {
+    let badge = match ctx.timer.state {
+        TimerState::Idle => "IDLE",
+        TimerState::Running => "RUN",
+        TimerState::Paused => "PAUSE",
+        TimerState::Finished => "DONE!",
+    };
+    draw_header(lcd, "COUNTDOWN TIMER", badge);
+
+    let rem = ctx.timer.remaining_secs;
+    let time_str = if rem >= 3600 {
+        format!("{}:{:02}:{:02}", rem / 3600, (rem % 3600) / 60, rem % 60)
+    } else {
+        format!("{:02}:{:02}", rem / 60, rem % 60)
+    };
+
+    // Render crisp 2x-scaled 5x7 digits centered (12px per char -> 5 chars = 60px wide, 14px tall)
+    draw_big_digits_centered(lcd, &time_str, 12);
+
+    // Progress bar (y=29..33)
+    draw_mini_bar(lcd, 10, 29, 140, 5, ctx.timer.progress_percent);
+
+    let style = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
+    let hint = if ctx.timer.state == TimerState::Finished {
+        "TIME'S UP!  BD:Dismiss"
+    } else {
+        "BD:Go/Stop L3:Rst L4:+1m"
+    };
+    let hx = ((160 - (hint.len() as i32 * 5)) / 2).max(2);
+    let _ = Text::new(hint, Point::new(hx, 42), style).draw(lcd);
+
+    if ctx.timer.state == TimerState::Finished && ((ctx.tick / 12) % 2 == 1) {
+        lcd.invert();
+    }
+}
+
+/// Crisp 2x-scaled 5x7 pixel font for digits `0-9` and `:` (10x14px per glyph, 12px stride).
+fn draw_big_digits_centered(lcd: &mut LcdBuffer, text: &str, top_y: usize) {
+    let stride = 12usize;
+    let total_w = text.len() * stride;
+    let start_x = (160usize.saturating_sub(total_w)) / 2;
+
+    for (idx, ch) in text.chars().enumerate() {
+        let rows: [&str; 7] = match ch {
+            '0' => [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
+            '1' => ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+            '2' => [".###.", "#...#", "....#", "..##.", ".#...", "#....", "#####"],
+            '3' => [".###.", "#...#", "....#", "..##.", "....#", "#...#", ".###."],
+            '4' => ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
+            '5' => ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
+            '6' => [".###.", "#....", "####.", "#...#", "#...#", "#...#", ".###."],
+            '7' => ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
+            '8' => [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+            '9' => [".###.", "#...#", "#...#", ".####", "....#", "#...#", ".###."],
+            ':' => [".....", "..#..", "..#..", ".....", "..#..", "..#..", "....."],
+            _ =>   [".....", ".....", ".....", ".....", ".....", ".....", "....."],
+        };
+        let ox = start_x + idx * stride;
+        for (ry, line) in rows.iter().enumerate() {
+            for (rx, b) in line.bytes().enumerate() {
+                if b == b'#' {
+                    let px = ox + rx * 2;
+                    let py = top_y + ry * 2;
+                    lcd.set_pixel(px, py, true);
+                    lcd.set_pixel(px + 1, py, true);
+                    lcd.set_pixel(px, py + 1, true);
+                    lcd.set_pixel(px + 1, py + 1, true);
+                }
+            }
+        }
+    }
+}
+
+fn render_bongo_page(lcd: &mut LcdBuffer, ctx: &RenderContext<'_>) {
+    let right = format!("{} KPM", ctx.bongo.kpm);
+    draw_header(lcd, "BONGO CAT", &right);
+
+    draw_bongo_cat_sprite(lcd, 6, 13, ctx.bongo.paw);
+
+    let style_big = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
+    let style_sm = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
+
+    let today_txt = format!("KEYS: {}", ctx.bongo.today_count);
+    let kpm_txt = format!("KPM : {}", ctx.bongo.kpm);
+    let _ = Text::new(&today_txt, Point::new(66, 21), style_big).draw(lcd);
+    let _ = Text::new(&kpm_txt, Point::new(66, 31), style_sm).draw(lcd);
+
+    // Live typing speed bar (0..300 KPM)
+    let pct = ((ctx.bongo.kpm.min(300) * 100) / 300) as u8;
+    draw_mini_bar(lcd, 66, 35, 90, 6, pct);
+}
+
+/// Cute 52x28 monochrome pixel-art Bongo Cat with 3 live typing frames (Idle / Left / Right)!
+fn draw_bongo_cat_sprite(lcd: &mut LcdBuffer, ox: usize, oy: usize, paw: BongoPaw) {
+    let head_and_body: [&str; 26] = [
+        "............##.............##.......................",
+        "...........####...........####......................",
+        "..........##..##.........##..##.....................",
+        "..........#....###########....#.....................",
+        ".........#.....................#....................",
+        "........#.......................#...................",
+        "........#....##...........##....#...................",
+        ".......#.....##...........##.....#..................",
+        ".......#.........................#..................",
+        ".......#..........#...#..........#..................",
+        ".......#...........#.#...........#..................",
+        "......#...........................#.................",
+        "......#...........................#.................",
+        ".....#.............................#................",
+        ".....#.............................#................",
+        "....#...............................#...............",
+        "....#...............................#...............",
+        "....................................................",
+        "....................................................",
+        "....................................................",
+        "####################################################",
+        "##................................................##",
+        "##......##############################............##",
+        "##......#..#..#..#..#..#..#..#..#..#.#............##",
+        "##......##############################............##",
+        "####################################################",
+    ];
+    for (y, row) in head_and_body.iter().enumerate() {
+        for (x, ch) in row.bytes().enumerate() {
+            if ch == b'#' {
+                lcd.set_pixel(ox + x, oy + y, true);
+            }
+        }
+    }
+
+    // Draw paws according to typing animation frame!
+    let left_paw_up = paw == BongoPaw::Right;
+    let right_paw_up = paw == BongoPaw::Left;
+
+    // Left paw
+    if left_paw_up {
+        draw_paw_up(lcd, ox + 5, oy + 11);
+    } else {
+        draw_paw_down(lcd, ox + 7, oy + 17, paw == BongoPaw::Left);
+    }
+
+    // Right paw
+    if right_paw_up {
+        draw_paw_up(lcd, ox + 36, oy + 11);
+    } else {
+        draw_paw_down(lcd, ox + 34, oy + 17, paw == BongoPaw::Right);
+    }
+}
+
+fn draw_paw_up(lcd: &mut LcdBuffer, ox: usize, oy: usize) {
+    let pat = [
+        "..####..",
+        ".######.",
+        ".##..##.",
+        ".######.",
+        "..####..",
+    ];
+    for (y, row) in pat.iter().enumerate() {
+        for (x, ch) in row.bytes().enumerate() {
+            if ch == b'#' {
+                lcd.set_pixel(ox + x, oy + y, true);
+            }
+        }
+    }
+}
+
+fn draw_paw_down(lcd: &mut LcdBuffer, ox: usize, oy: usize, slap: bool) {
+    let pat = [
+        ".######.",
+        "########",
+        "########",
+        ".######.",
+    ];
+    for (y, row) in pat.iter().enumerate() {
+        for (x, ch) in row.bytes().enumerate() {
+            if ch == b'#' {
+                lcd.set_pixel(ox + x, oy + y, true);
+            }
+        }
+    }
+    if slap {
+        // Little energetic slap sparks!
+        lcd.set_pixel(ox.saturating_sub(2), oy.saturating_sub(2), true);
+        lcd.set_pixel(ox.saturating_sub(1), oy.saturating_sub(1), true);
+        lcd.set_pixel(ox + 9, oy.saturating_sub(2), true);
+        lcd.set_pixel(ox + 8, oy.saturating_sub(1), true);
+    }
+}
+
+fn render_clipboard_page(
+    lcd: &mut LcdBuffer,
+    font: &mut Option<CjkFontRenderer>,
+    ctx: &RenderContext<'_>,
+) {
+    let right = if let Some(top) = ctx.clipboard.items.first() {
+        format!("{}c {}", top.char_count, truncate_ascii(&top.copied_at, 5))
+    } else {
+        "EMPTY".into()
+    };
+    draw_header(lcd, "CLIPBOARD", &right);
+
+    let style = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
+    if ctx.clipboard.items.is_empty() {
+        if let Some(ref mut f) = font {
+            f.draw_text_clipped(lcd, "剪贴板暂无文本内容", 22, 15, 2, 156, true);
+        } else {
+            let _ = Text::new("Clipboard is empty", Point::new(32, 22), style).draw(lcd);
+        }
+        let _ = Text::new("Copy any text to preview", Point::new(20, 38), style).draw(lcd);
+        return;
+    }
+
+    let line1 = format!("1: {}", ctx.clipboard.items[0].preview);
+    let line2 = if let Some(second) = ctx.clipboard.items.get(1) {
+        format!("2: {}", second.preview)
+    } else {
+        format!(
+            "复制于 {} · 共 {} 字",
+            ctx.clipboard.items[0].copied_at, ctx.clipboard.items[0].char_count
+        )
+    };
+
+    if let Some(ref mut f) = font {
+        f.draw_marquee(lcd, &line1, 2, 12, 156, ctx.tick, true);
+        f.draw_marquee(lcd, &line2, 2, 27, 156, ctx.tick, true);
+    } else {
+        let _ = Text::new(&truncate_ascii(&line1, 30), Point::new(2, 21), style).draw(lcd);
+        let _ = Text::new(&truncate_ascii(&line2, 30), Point::new(2, 35), style).draw(lcd);
     }
 }
 

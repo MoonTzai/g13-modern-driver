@@ -1,13 +1,18 @@
 #![windows_subsystem = "windows"]
 
 mod agent_server;
+mod audio_spectrum;
+mod bongo_cat;
 mod calendar;
 mod cjk_font;
+mod clipboard;
 mod config;
 mod injector;
 mod lcd_ui;
+mod market;
 mod media_smtc;
 mod sys_monitor;
+mod timer;
 mod tray;
 mod weather;
 mod window_watcher;
@@ -30,12 +35,17 @@ use tracing::{error, info, warn};
 use crate::agent_server::{
     spawn_http_gateway, spawn_udp_led_bridge, AgentRunState, SharedGatewayState,
 };
+use crate::audio_spectrum::{spawn_audio_spectrum, AudioSpectrum};
+use crate::bongo_cat::{spawn_bongo_raw_input, BongoSnapshot, BongoTracker};
 use crate::cjk_font::CjkFontRenderer;
+use crate::clipboard::{spawn_clipboard_monitor, ClipboardSnapshot};
 use crate::config::{load_or_default, parse_action, AppConfig};
 use crate::injector::InputInjector;
 use crate::lcd_ui::{render_lcd, render_screensaver, LcdPage, RenderContext};
+use crate::market::{spawn_market_worker, MarketShared, MarketSnapshot};
 use crate::media_smtc::{send_smtc_command, spawn_smtc_monitor, MediaCommand, MediaSnapshot};
 use crate::sys_monitor::{spawn_sys_monitor, SysMetrics};
+use crate::timer::{CountdownTimer, TimerState};
 use crate::tray::{spawn_tray_thread, TraySignals};
 use crate::weather::{spawn_weather_worker, AlmanacShared, WeatherSnapshot};
 use crate::window_watcher::foreground_process_name;
@@ -84,13 +94,22 @@ fn main() {
         cfg_path.clone(),
     )));
     let media = Arc::new(Mutex::new(MediaSnapshot::default()));
+    let spectrum = Arc::new(Mutex::new(AudioSpectrum::default()));
     let sys = Arc::new(Mutex::new(SysMetrics::default()));
     let almanac = Arc::new(AlmanacShared::new(app_cfg.almanac.clone()));
+    let market = Arc::new(MarketShared::new(app_cfg.market.clone()));
+    let clipboard = Arc::new(Mutex::new(ClipboardSnapshot::default()));
+    let bongo = Arc::new(BongoTracker::new());
+    let timer = Arc::new(CountdownTimer::new(app_cfg.timer_default_secs));
     let tray_signals = Arc::new(TraySignals::new(app_cfg.http_port));
 
     spawn_smtc_monitor(Arc::clone(&media));
+    spawn_audio_spectrum(Arc::clone(&spectrum));
     spawn_sys_monitor(Arc::clone(&sys));
     spawn_weather_worker(Arc::clone(&almanac));
+    spawn_market_worker(Arc::clone(&market));
+    spawn_clipboard_monitor(Arc::clone(&clipboard));
+    spawn_bongo_raw_input(Arc::clone(&bongo));
     spawn_udp_led_bridge(Arc::clone(&shared));
     spawn_http_gateway(
         app_cfg.http_port,
@@ -98,6 +117,10 @@ fn main() {
         Arc::clone(&media),
         Arc::clone(&sys),
         Arc::clone(&almanac),
+        Arc::clone(&market),
+        Arc::clone(&clipboard),
+        Arc::clone(&bongo),
+        Arc::clone(&timer),
     );
     if !no_tray {
         spawn_tray_thread(Arc::clone(&tray_signals));
@@ -118,8 +141,13 @@ fn main() {
                     &cfg_path,
                     &shared,
                     &media,
+                    &spectrum,
                     &sys,
                     &almanac,
+                    &market,
+                    &clipboard,
+                    &bongo,
+                    &timer,
                     &tray_signals,
                     dry_run,
                 ) {
@@ -200,10 +228,19 @@ fn run_smoke_test(app_cfg: &AppConfig) {
     };
     let sys = SysMetrics {
         cpu_percent: 28,
+        cpu_temp_c: Some(54),
+        fan_rpm: Some(1280),
         ram_percent: 54,
         ram_used_gb: 17.2,
         ram_total_gb: 32.0,
         cpu_history: vec![12, 18, 22, 35, 29, 41, 28, 24, 31, 28],
+        gpu_available: true,
+        gpu_temp_c: 52,
+        gpu_percent: 36,
+        gpu_fan_pct: Some(42),
+        net_down_kbps: 2450.0,
+        net_up_kbps: 180.0,
+        sensor_source: "LHM".into(),
     };
 
     let last_input = transport
@@ -223,6 +260,11 @@ fn run_smoke_test(app_cfg: &AppConfig) {
     ];
 
     let weather = WeatherSnapshot::default();
+    let spectrum = AudioSpectrum::default();
+    let market = MarketSnapshot::default();
+    let timer_snap = CountdownTimer::new(300).tick_and_snapshot();
+    let bongo = BongoSnapshot::default();
+    let clipboard = ClipboardSnapshot::default();
     for (idx, (color, page)) in stages.into_iter().enumerate() {
         let _ = transport.set_rgb(color);
         let _ = transport.set_mleds(MLeds::from_layer(idx as u8, false));
@@ -235,9 +277,14 @@ fn run_smoke_test(app_cfg: &AppConfig) {
             rgb: color,
             agent: &agent,
             media: &media,
+            spectrum: &spectrum,
             sys: &sys,
             weather: &weather,
             almanac_cfg: &app_cfg.almanac,
+            market: &market,
+            timer: &timer_snap,
+            bongo: &bongo,
+            clipboard: &clipboard,
             vigem_active: false,
             mode_tag,
             tick: idx as u64,
@@ -263,8 +310,13 @@ fn run_session(
     cfg_path: &PathBuf,
     shared: &Arc<Mutex<SharedGatewayState>>,
     media: &Arc<Mutex<MediaSnapshot>>,
+    spectrum: &Arc<Mutex<AudioSpectrum>>,
     sys: &Arc<Mutex<SysMetrics>>,
     almanac: &Arc<AlmanacShared>,
+    market: &Arc<MarketShared>,
+    clipboard: &Arc<Mutex<ClipboardSnapshot>>,
+    bongo: &Arc<BongoTracker>,
+    timer: &Arc<CountdownTimer>,
     tray_signals: &Arc<TraySignals>,
     dry_run: bool,
 ) -> Result<(), g13_transport::TransportError> {
@@ -292,11 +344,11 @@ fn run_session(
     );
 
     let mut lcd = LcdBuffer::new();
-    let initial_page_idx = if app_cfg.remember_last_page {
+    let initial_page_idx = app_cfg.nearest_enabled_page(if app_cfg.remember_last_page {
         app_cfg.last_page
     } else {
         app_cfg.parsed_default_page_index()
-    };
+    });
     let mut page = LcdPage::from_u8(initial_page_idx);
     let mut last_persisted_page = app_cfg.last_page;
     let mut page_dirty_since: Option<Instant> = None;
@@ -315,6 +367,7 @@ fn run_session(
     let mut last_activity = Instant::now();
     let mut last_wash = Instant::now();
     let mut wash_until: Option<Instant> = None;
+    let mut prev_timer_state = TimerState::Idle;
     let mut tick_count: u64 = 0;
     let mut events_buf = [Action::KeyUp(0); 16];
 
@@ -367,6 +420,7 @@ fn run_session(
             );
             shared.lock().unwrap().current_config = app_cfg.clone();
             almanac.update_config(app_cfg.almanac.clone());
+            market.update_config(app_cfg.market.clone());
             info!("Hot-reloaded config.toml from disk.");
         }
 
@@ -377,6 +431,9 @@ fn run_session(
                 *app_cfg = new_cfg;
                 if active_profile_idx >= app_cfg.profiles.len() {
                     active_profile_idx = 0;
+                }
+                if !app_cfg.is_page_enabled(page as u8) {
+                    page = LcdPage::from_u8(app_cfg.nearest_enabled_page(page as u8));
                 }
                 app_cfg.profiles[active_profile_idx].load_into_state_machine(&mut sm);
                 joy_proc = JoystickProcessor::new(
@@ -450,6 +507,12 @@ fn run_session(
                 info!("Auto-calibrated joystick center at ({}, {})", inp.joy_x, inp.joy_y);
             }
             let key_changed = inp.keys_mask != last_input.keys_mask;
+            let new_presses = inp.keys_mask & !last_input.keys_mask;
+            if new_presses != 0 {
+                for _ in 0..new_presses.count_ones() {
+                    bongo.record_stroke();
+                }
+            }
             let joy_moved = (inp.joy_x as i32 - joy_center.0 as i32).abs() > joy_proc.config.deadzone as i32
                 || (inp.joy_y as i32 - joy_center.1 as i32).abs() > joy_proc.config.deadzone as i32;
             if key_changed || joy_moved {
@@ -470,10 +533,13 @@ fn run_session(
                         );
                     }
                     Action::SystemTrigger(id) => match id {
-                        sys_action::LCD_PREV_PAGE => page = page.prev(),
-                        sys_action::LCD_NEXT_PAGE => page = page.next(),
-                        // Contextual media keyboard controls when viewing the SMTC Music page!
-                        // Direct SMTC RPC works with QQ Music / NetEase / Spotify / Bilibili regardless of focus/UIPI!
+                        sys_action::LCD_PREV_PAGE => {
+                            page = LcdPage::from_u8(app_cfg.prev_enabled_page(page as u8));
+                        }
+                        sys_action::LCD_NEXT_PAGE => {
+                            page = LcdPage::from_u8(app_cfg.next_enabled_page(page as u8));
+                        }
+                        // Contextual hardware controls per active LCD page
                         sys_action::LCD_ACTION_1 if page == LcdPage::MusicPlayer => {
                             if !send_smtc_command(MediaCommand::PlayPause) {
                                 injector.tap_vk(0xB3);
@@ -483,11 +549,20 @@ fn run_session(
                             almanac.trigger_refresh();
                             info!("Manual weather refresh triggered from G13 BD key");
                         }
+                        sys_action::LCD_ACTION_1 if page == LcdPage::MarketTicker => {
+                            market.trigger_refresh();
+                            info!("Manual market refresh triggered from G13 BD key");
+                        }
+                        sys_action::LCD_ACTION_1 if page == LcdPage::Timer => {
+                            timer.toggle_start_pause();
+                        }
                         sys_action::CYCLE_JOY_MODE => {
                             if page == LcdPage::MusicPlayer {
                                 if !send_smtc_command(MediaCommand::Previous) {
                                     injector.tap_vk(0xB1);
                                 }
+                            } else if page == LcdPage::Timer {
+                                timer.reset();
                             } else {
                                 joy_proc.config.mode = match joy_proc.config.mode {
                                     JoystickMode::Digital8Way => JoystickMode::AnalogXInputRight,
@@ -508,6 +583,11 @@ fn run_session(
                             } else if page == LcdPage::AlmanacWeather {
                                 almanac.trigger_refresh();
                                 info!("Manual weather refresh triggered from G13 L4 key");
+                            } else if page == LcdPage::MarketTicker {
+                                market.trigger_refresh();
+                                info!("Manual market refresh triggered from G13 L4 key");
+                            } else if page == LcdPage::Timer {
+                                timer.add_seconds(60);
                             } else {
                                 joy_center = (last_input.joy_x, last_input.joy_y);
                                 joy_proc.calibrate_center(joy_center.0, joy_center.1);
@@ -597,7 +677,16 @@ fn run_session(
             }
         }
 
-        // 4. Anti-burn-in Screen Protection State Machine + RGB Priority Arbiter
+        // 4. Countdown Timer Tick + Anti-burn-in Screen Protection + RGB Priority Arbiter
+        let timer_snap = timer.tick_and_snapshot();
+        if timer_snap.state == TimerState::Finished && prev_timer_state != TimerState::Finished {
+            page = LcdPage::Timer;
+            last_activity = now;
+            info!("Countdown timer finished -> auto-switched LCD to Timer alert!");
+        }
+        prev_timer_state = timer_snap.state;
+        let timer_finished = timer_snap.state == TimerState::Finished;
+
         let sp = &app_cfg.screen_protection;
         let idle_secs = now.duration_since(last_activity).as_secs();
 
@@ -622,22 +711,30 @@ fn run_session(
             let mut st = shared.lock().unwrap();
             st.active_profile_name = prof.name.clone();
             st.active_layer = sm.active_layer;
+            st.active_page = page as u8;
             st.transport_mode = mode_tag.to_string();
             st.vigem_installed = vigem.is_driver_installed();
             st.vigem_active = vigem.is_connected();
 
-            let alert_active = matches!(
-                st.agent.state,
-                AgentRunState::Approval | AgentRunState::Error
-            );
+            let alert_active = timer_finished
+                || matches!(
+                    st.agent.state,
+                    AgentRunState::Approval | AgentRunState::Error
+                );
             let game_rgb_active = st
                 .game_rgb
                 .as_ref()
                 .map(|g| g.expires_at > now)
                 .unwrap_or(false);
 
-            let rgb = if !backlight_enabled {
+            let rgb = if !backlight_enabled && !timer_finished {
                 RgbColor::OFF
+            } else if timer_finished {
+                if (tick_count / 10) % 2 == 0 {
+                    RgbColor::new(255, 50, 0)
+                } else {
+                    RgbColor::new(255, 190, 0)
+                }
             } else if st.agent.state == AgentRunState::Approval {
                 let phase = ((tick_count % 30) as i32 - 15).abs() as u16;
                 let scale = 6 + phase;
@@ -705,7 +802,7 @@ fn run_session(
         } else {
             MLeds::from_layer(
                 sm.active_layer,
-                agent_snapshot.state == AgentRunState::Approval,
+                timer_finished || agent_snapshot.state == AgentRunState::Approval,
             )
         };
         if desired_mleds != last_mleds {
@@ -750,6 +847,10 @@ fn run_session(
                 ScreenPowerState::Active => {
                     let sys_snap = sys.lock().unwrap().clone();
                     let weather_snap = almanac.weather.lock().unwrap().clone();
+                    let spec_snap = spectrum.lock().unwrap().clone();
+                    let market_snap = market.snapshot.lock().unwrap().clone();
+                    let clip_snap = clipboard.lock().unwrap().clone();
+                    let bongo_snap = bongo.snapshot();
                     let ctx = RenderContext {
                         page,
                         profile: prof,
@@ -759,9 +860,14 @@ fn run_session(
                         rgb: desired_rgb,
                         agent: &agent_snapshot,
                         media: &media_snap,
+                        spectrum: &spec_snap,
                         sys: &sys_snap,
                         weather: &weather_snap,
                         almanac_cfg: &app_cfg.almanac,
+                        market: &market_snap,
+                        timer: &timer_snap,
+                        bongo: &bongo_snap,
+                        clipboard: &clip_snap,
                         vigem_active: vigem.is_connected(),
                         mode_tag,
                         tick: tick_count,

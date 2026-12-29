@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod agent_server;
+mod calendar;
 mod cjk_font;
 mod config;
 mod injector;
@@ -8,6 +9,7 @@ mod lcd_ui;
 mod media_smtc;
 mod sys_monitor;
 mod tray;
+mod weather;
 mod window_watcher;
 mod xinput_vigem;
 
@@ -35,6 +37,7 @@ use crate::lcd_ui::{render_lcd, render_screensaver, LcdPage, RenderContext};
 use crate::media_smtc::{send_smtc_command, spawn_smtc_monitor, MediaCommand, MediaSnapshot};
 use crate::sys_monitor::{spawn_sys_monitor, SysMetrics};
 use crate::tray::{spawn_tray_thread, TraySignals};
+use crate::weather::{spawn_weather_worker, AlmanacShared, WeatherSnapshot};
 use crate::window_watcher::foreground_process_name;
 use crate::xinput_vigem::VigemGamepad;
 
@@ -82,16 +85,19 @@ fn main() {
     )));
     let media = Arc::new(Mutex::new(MediaSnapshot::default()));
     let sys = Arc::new(Mutex::new(SysMetrics::default()));
+    let almanac = Arc::new(AlmanacShared::new(app_cfg.almanac.clone()));
     let tray_signals = Arc::new(TraySignals::new(app_cfg.http_port));
 
     spawn_smtc_monitor(Arc::clone(&media));
     spawn_sys_monitor(Arc::clone(&sys));
+    spawn_weather_worker(Arc::clone(&almanac));
     spawn_udp_led_bridge(Arc::clone(&shared));
     spawn_http_gateway(
         app_cfg.http_port,
         Arc::clone(&shared),
         Arc::clone(&media),
         Arc::clone(&sys),
+        Arc::clone(&almanac),
     );
     if !no_tray {
         spawn_tray_thread(Arc::clone(&tray_signals));
@@ -113,6 +119,7 @@ fn main() {
                     &shared,
                     &media,
                     &sys,
+                    &almanac,
                     &tray_signals,
                     dry_run,
                 ) {
@@ -215,6 +222,7 @@ fn run_smoke_test(app_cfg: &AppConfig) {
         (RgbColor::ADOBE_PR, LcdPage::AgentStatus),
     ];
 
+    let weather = WeatherSnapshot::default();
     for (idx, (color, page)) in stages.into_iter().enumerate() {
         let _ = transport.set_rgb(color);
         let _ = transport.set_mleds(MLeds::from_layer(idx as u8, false));
@@ -228,6 +236,8 @@ fn run_smoke_test(app_cfg: &AppConfig) {
             agent: &agent,
             media: &media,
             sys: &sys,
+            weather: &weather,
+            almanac_cfg: &app_cfg.almanac,
             vigem_active: false,
             mode_tag,
             tick: idx as u64,
@@ -254,6 +264,7 @@ fn run_session(
     shared: &Arc<Mutex<SharedGatewayState>>,
     media: &Arc<Mutex<MediaSnapshot>>,
     sys: &Arc<Mutex<SysMetrics>>,
+    almanac: &Arc<AlmanacShared>,
     tray_signals: &Arc<TraySignals>,
     dry_run: bool,
 ) -> Result<(), g13_transport::TransportError> {
@@ -329,6 +340,7 @@ fn run_session(
                 app_cfg.profiles[active_profile_idx].joystick_config(joy_center.0, joy_center.1),
             );
             shared.lock().unwrap().current_config = app_cfg.clone();
+            almanac.update_config(app_cfg.almanac.clone());
             info!("Hot-reloaded config.toml from disk.");
         }
 
@@ -441,6 +453,10 @@ fn run_session(
                                 injector.tap_vk(0xB3);
                             }
                         }
+                        sys_action::LCD_ACTION_1 if page == LcdPage::AlmanacWeather => {
+                            almanac.trigger_refresh();
+                            info!("Manual weather refresh triggered from G13 BD key");
+                        }
                         sys_action::CYCLE_JOY_MODE => {
                             if page == LcdPage::MusicPlayer {
                                 if !send_smtc_command(MediaCommand::Previous) {
@@ -463,6 +479,9 @@ fn run_session(
                                 if !send_smtc_command(MediaCommand::Next) {
                                     injector.tap_vk(0xB0);
                                 }
+                            } else if page == LcdPage::AlmanacWeather {
+                                almanac.trigger_refresh();
+                                info!("Manual weather refresh triggered from G13 L4 key");
                             } else {
                                 joy_center = (last_input.joy_x, last_input.joy_y);
                                 joy_proc.calibrate_center(joy_center.0, joy_center.1);
@@ -679,15 +698,25 @@ fn run_session(
                     lcd.clear_all(false);
                 }
                 ScreenPowerState::Screensaver | ScreenPowerState::Dimmed => {
-                    let mtitle = if media_snap.active {
-                        Some(media_snap.title.as_str())
+                    let weather_snap = almanac.weather.lock().unwrap().clone();
+                    let sub_owned: Option<String> = if media_snap.active {
+                        Some(media_snap.title.clone())
+                    } else if weather_snap.ready {
+                        let dt = calendar::LocalDateTime::now_with_offset(weather_snap.utc_offset_seconds);
+                        let cal = calendar::format_custom_calendar(
+                            &dt,
+                            &app_cfg.almanac.calendar_mode,
+                            &weather_snap.country_code,
+                        );
+                        Some(format!("{} {:.0}℃ {}", weather_snap.weather_zh, weather_snap.temp_c.round(), cal))
                     } else {
                         None
                     };
-                    render_screensaver(&mut lcd, &mut font, tick_count, mtitle);
+                    render_screensaver(&mut lcd, &mut font, tick_count, sub_owned.as_deref());
                 }
                 ScreenPowerState::Active => {
                     let sys_snap = sys.lock().unwrap().clone();
+                    let weather_snap = almanac.weather.lock().unwrap().clone();
                     let ctx = RenderContext {
                         page,
                         profile: prof,
@@ -698,6 +727,8 @@ fn run_session(
                         agent: &agent_snapshot,
                         media: &media_snap,
                         sys: &sys_snap,
+                        weather: &weather_snap,
+                        almanac_cfg: &app_cfg.almanac,
                         vigem_active: vigem.is_connected(),
                         mode_tag,
                         tick: tick_count,

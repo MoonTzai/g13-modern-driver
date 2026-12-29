@@ -13,10 +13,12 @@ use g13_core::{LcdBuffer, RgbColor, LCD_BYTES};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use crate::calendar::{format_custom_calendar, LocalDateTime};
 use crate::config::AppConfig;
 use crate::media_smtc::{send_smtc_command, MediaCommand, MediaSnapshot};
 use crate::sys_monitor::SysMetrics;
 use crate::tray::{is_autostart_enabled, is_running_as_admin, relaunch_as_admin, set_autostart};
+use crate::weather::{locate_by_ip, search_city, AlmanacShared};
 
 const WEB_UI_HTML: &str = include_str!("web_ui.html");
 
@@ -174,6 +176,23 @@ struct MediaCmdPayload {
     cmd: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct CitySearchPayload {
+    query: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct LocatePayload {
+    #[serde(default)]
+    latitude: Option<f64>,
+    #[serde(default)]
+    longitude: Option<f64>,
+    #[serde(default)]
+    city: Option<String>,
+    #[serde(default)]
+    country_code: Option<String>,
+}
+
 /// Spawn ultra-fast UDP listener on `127.0.0.1:19131` for `LogitechLedEnginesWrapper.dll` (Civ 6).
 /// Retries briefly on startup so seamless Admin relaunch handover never loses the port.
 pub fn spawn_udp_led_bridge(shared: Arc<Mutex<SharedGatewayState>>) {
@@ -224,6 +243,7 @@ pub fn spawn_http_gateway(
     shared: Arc<Mutex<SharedGatewayState>>,
     media: Arc<Mutex<MediaSnapshot>>,
     sys: Arc<Mutex<SysMetrics>>,
+    almanac: Arc<AlmanacShared>,
 ) {
     thread::spawn(move || {
         let addr = format!("127.0.0.1:{port}");
@@ -273,6 +293,14 @@ pub fn spawn_http_gateway(
                     let st = shared.lock().unwrap();
                     let m = media.lock().unwrap().clone();
                     let s = sys.lock().unwrap().clone();
+                    let w = almanac.weather.lock().unwrap().clone();
+                    let alm_cfg = almanac.config.lock().unwrap().clone();
+                    let dt = LocalDateTime::now_with_offset(w.utc_offset_seconds);
+                    let custom_cal = format_custom_calendar(
+                        &dt,
+                        &alm_cfg.calendar_mode,
+                        if w.ready { &w.country_code } else { &alm_cfg.country_code },
+                    );
                     let active_game_rgb = st
                         .game_rgb
                         .as_ref()
@@ -293,6 +321,15 @@ pub fn spawn_http_gateway(
                         "game_rgb_source": active_game_rgb,
                         "media": m,
                         "sys": s,
+                        "almanac": {
+                            "configured": alm_cfg.configured,
+                            "calendar_mode": alm_cfg.calendar_mode,
+                            "local_date": dt.date_ascii(),
+                            "local_time": dt.time_ascii(),
+                            "weekday_zh": dt.weekday_zh(),
+                            "custom_calendar": custom_cal,
+                            "weather": w,
+                        }
                     })
                     .to_string()
                 };
@@ -335,7 +372,8 @@ pub fn spawn_http_gateway(
                             continue;
                         }
                         st.current_config = new_cfg.clone();
-                        st.updated_config = Some(new_cfg);
+                        st.updated_config = Some(new_cfg.clone());
+                        almanac.update_config(new_cfg.almanac);
                         let _ = req.respond(
                             tiny_http::Response::from_string(r#"{"ok":true}"#)
                                 .with_header(json_header()),
@@ -379,6 +417,80 @@ pub fn spawn_http_gateway(
             if method == "GET" && url == "/api/autostart" {
                 let body = serde_json::json!({ "enabled": is_autostart_enabled() }).to_string();
                 let _ = req.respond(tiny_http::Response::from_string(body).with_header(json_header()));
+                continue;
+            }
+
+            if method == "POST" && url == "/api/almanac/search" {
+                let mut body = String::new();
+                let _ = req.as_reader().read_to_string(&mut body);
+                let resp = match serde_json::from_str::<CitySearchPayload>(&body) {
+                    Ok(p) => match search_city(&p.query) {
+                        Ok(list) => serde_json::json!({ "ok": true, "results": list }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    },
+                    Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+                };
+                let _ = req.respond(tiny_http::Response::from_string(resp).with_header(json_header()));
+                continue;
+            }
+
+            if method == "POST" && url == "/api/almanac/locate" {
+                let mut body = String::new();
+                let _ = req.as_reader().read_to_string(&mut body);
+                let parsed = serde_json::from_str::<LocatePayload>(&body).ok();
+                let resolved = match parsed {
+                    Some(LocatePayload {
+                        latitude: Some(lat),
+                        longitude: Some(lon),
+                        city,
+                        country_code,
+                    }) => {
+                        let ip_hint = locate_by_ip().ok();
+                        Ok(crate::weather::GeoCandidate {
+                            name: city
+                                .filter(|s| !s.trim().is_empty())
+                                .or_else(|| ip_hint.as_ref().map(|h| h.name.clone()))
+                                .unwrap_or_else(|| format!("{lat:.2},{lon:.2}")),
+                            admin1: ip_hint.as_ref().map(|h| h.admin1.clone()).unwrap_or_default(),
+                            country: ip_hint.as_ref().map(|h| h.country.clone()).unwrap_or_default(),
+                            country_code: country_code
+                                .filter(|s| !s.trim().is_empty())
+                                .or_else(|| ip_hint.as_ref().map(|h| h.country_code.clone()))
+                                .unwrap_or_else(|| "CN".into()),
+                            latitude: lat,
+                            longitude: lon,
+                        })
+                    }
+                    _ => locate_by_ip(),
+                };
+
+                let resp = match resolved {
+                    Ok(loc) => {
+                        let mut st = shared.lock().unwrap();
+                        st.current_config.almanac.configured = true;
+                        st.current_config.almanac.city = loc.name.clone();
+                        st.current_config.almanac.country_code = loc.country_code.clone();
+                        st.current_config.almanac.latitude = loc.latitude;
+                        st.current_config.almanac.longitude = loc.longitude;
+                        let new_cfg = st.current_config.clone();
+                        if let Ok(toml_text) = toml::to_string_pretty(&new_cfg) {
+                            let _ = fs::write(&st.config_path, toml_text);
+                        }
+                        st.updated_config = Some(new_cfg.clone());
+                        almanac.update_config(new_cfg.almanac);
+                        serde_json::json!({ "ok": true, "location": loc }).to_string()
+                    }
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                };
+                let _ = req.respond(tiny_http::Response::from_string(resp).with_header(json_header()));
+                continue;
+            }
+
+            if method == "POST" && url == "/api/almanac/refresh" {
+                almanac.trigger_refresh();
+                let _ = req.respond(
+                    tiny_http::Response::from_string(r#"{"ok":true}"#).with_header(json_header()),
+                );
                 continue;
             }
 
@@ -441,7 +553,7 @@ pub fn spawn_http_gateway(
                             updated_at: Some(Instant::now()),
                         };
                         if needs_attention {
-                            st.force_page = Some(4);
+                            st.force_page = Some(5);
                         }
                         let _ = req.respond(
                             tiny_http::Response::from_string(r#"{"ok":true}"#)

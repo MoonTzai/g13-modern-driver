@@ -62,9 +62,38 @@
       <div class="row" style="justify-content:center">
         <button onclick="setPage(0)">键位</button>
         <button onclick="setPage(1)">音乐</button>
-        <button onclick="setPage(2)">监控</button>
-        <button onclick="setPage(3)">遥测</button>
-        <button onclick="setPage(4)">AI接口</button>
+        <button onclick="setPage(2)">万年历</button>
+        <button onclick="setPage(3)">监控</button>
+        <button onclick="setPage(4)">遥测</button>
+        <button onclick="setPage(5)">AI接口</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>万年历 & 当地天气 <span id="almanacCityPill" class="pill">未设位置</span></h2>
+      <div class="stats" style="margin-bottom:10px">
+        <div class="stat-box">当地日期与历法<b id="almanacCal" style="font-size:13px">--</b><span id="almanacDate">--</span></div>
+        <div class="stat-box">实时天气<b id="almanacWeather" style="font-size:13px">等待定位</b><span id="almanacSub">请点击下方定位或搜索城市</span></div>
+      </div>
+      <div class="row">
+        <button class="primary" onclick="autoLocateAlmanac()">📍 自动获取当前位置</button>
+        <button onclick="refreshWeather()">🔄 刷新天气</button>
+      </div>
+      <div class="row">
+        <input type="text" id="citySearchInp" placeholder="手动输入城市 (如 北京 / 东京 / 台北)" style="flex:1" onkeydown="if(event.key==='Enter')searchAlmanacCity()" />
+        <button onclick="searchAlmanacCity()">🔍 搜索</button>
+      </div>
+      <div class="row" id="cityResults" style="display:none;flex-wrap:wrap;gap:6px"></div>
+      <div class="row" style="font-size:12px;color:var(--muted);margin-bottom:0">
+        <span>习俗历法:</span>
+        <select id="calModeSel" onchange="updateAlmanacMode()" style="flex:1">
+          <option value="auto">自动按地区适配 (推荐)</option>
+          <option value="chinese_lunar">中国农历 + 节气干支</option>
+          <option value="japanese_wareki">日本和历 (令和) + 六曜</option>
+          <option value="islamic_hijri">伊斯兰历 (希吉来历)</option>
+          <option value="thai_buddhist">泰国佛历</option>
+          <option value="western">公历 + ISO 周数</option>
+        </select>
       </div>
     </div>
 
@@ -226,6 +255,10 @@ async function loadAll() {
     appConfig.rgb_calibration = { gamma: 2.2, scale_r: 1.0, scale_g: 0.80, scale_b: 0.68, brightness: 100, channel_order: "rgb" };
   }
   syncRgbCalUi();
+  if (!appConfig.almanac) {
+    appConfig.almanac = { configured: false, city: "未设置", country_code: "CN", latitude: 0, longitude: 0, calendar_mode: "auto", refresh_mins: 15 };
+  }
+  document.getElementById("calModeSel").value = appConfig.almanac.calendar_mode || "auto";
   document.getElementById("vigemEnableChk").checked = appConfig.enable_virtual_gamepad !== false;
   const auto = await (await fetch("/api/autostart")).json();
   document.getElementById("autostartChk").checked = !!auto.enabled;
@@ -475,6 +508,86 @@ async function elevateAdmin() {
   if (r.ok) showToast("请在弹出的 UAC 窗口点“是”，驱动将以管理员权限重启...");
 }
 
+async function autoLocateAlmanac() {
+  showToast("正在主动获取当前位置...");
+  let payload = {};
+  if (navigator.geolocation) {
+    try {
+      const pos = await new Promise((resolve, reject) =>
+        navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 3500 })
+      );
+      payload = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
+    } catch {}
+  }
+  const res = await (await fetch("/api/almanac/locate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })).json();
+  if (res.ok && res.location) {
+    appConfig.almanac = {
+      ...appConfig.almanac,
+      configured: true,
+      city: res.location.name,
+      country_code: res.location.country_code,
+      latitude: res.location.latitude,
+      longitude: res.location.longitude,
+    };
+    setPage(2);
+    showToast(`已定位至 ${res.location.name} (${res.location.country_code})，正在同步天气...`);
+  } else {
+    showToast("自动定位失败，请在下方手动搜索城市: " + (res.error || ""));
+  }
+}
+
+async function searchAlmanacCity() {
+  const q = document.getElementById("citySearchInp").value.trim();
+  if (!q) return;
+  const box = document.getElementById("cityResults");
+  box.style.display = "flex";
+  box.innerHTML = `<span style="font-size:12px;color:var(--muted)">搜索中...</span>`;
+  const res = await (await fetch("/api/almanac/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query: q }),
+  })).json();
+  box.innerHTML = "";
+  if (!res.ok || !res.results || !res.results.length) {
+    box.innerHTML = `<span style="font-size:12px;color:var(--warn)">未找到匹配城市，请换关键词重试</span>`;
+    return;
+  }
+  res.results.forEach(item => {
+    const b = document.createElement("button");
+    b.style.fontSize = "12px";
+    b.textContent = `${item.name}${item.admin1 ? " · " + item.admin1 : ""} (${item.country_code})`;
+    b.onclick = async () => {
+      appConfig.almanac = {
+        ...appConfig.almanac,
+        configured: true,
+        city: item.name,
+        country_code: item.country_code,
+        latitude: item.latitude,
+        longitude: item.longitude,
+      };
+      box.style.display = "none";
+      await saveConfig();
+      setPage(2);
+      showToast(`已切换城市为 ${item.name}，正在拉取实时天气！`);
+    };
+    box.appendChild(b);
+  });
+}
+
+function updateAlmanacMode() {
+  appConfig.almanac.calendar_mode = document.getElementById("calModeSel").value;
+  saveConfig();
+}
+
+async function refreshWeather() {
+  await fetch("/api/almanac/refresh", { method: "POST" });
+  showToast("已触发立即刷新当地天气");
+}
+
 function toggleVigemEnable() {
   appConfig.enable_virtual_gamepad = document.getElementById("vigemEnableChk").checked;
   saveConfig();
@@ -553,6 +666,27 @@ async function pollLive() {
       if (st.sys) {
         document.getElementById("sysStat").textContent = `CPU ${st.sys.cpu_percent}% · RAM ${st.sys.ram_percent}%`;
         document.getElementById("ramDetail").textContent = `${st.sys.ram_used_gb.toFixed(1)} / ${st.sys.ram_total_gb.toFixed(1)} GB`;
+      }
+      if (st.almanac) {
+        const a = st.almanac;
+        const w = a.weather || {};
+        document.getElementById("almanacCal").textContent = a.custom_calendar || "--";
+        document.getElementById("almanacDate").textContent = `${a.local_date || ""} ${a.local_time || ""}`;
+        const cp = document.getElementById("almanacCityPill");
+        if (w.ready) {
+          cp.textContent = `${w.city} (${w.country_code})`;
+          cp.className = "pill good";
+          document.getElementById("almanacWeather").textContent = `${w.weather_zh} ${Math.round(w.temp_c)}℃`;
+          document.getElementById("almanacSub").textContent = `${Math.round(w.temp_min_c)}~${Math.round(w.temp_max_c)}℃ · 湿${w.humidity}% · 风${Math.round(w.wind_kmh)}km/h`;
+        } else if (a.configured) {
+          cp.textContent = w.city || "同步中";
+          cp.className = "pill";
+          document.getElementById("almanacWeather").textContent = w.last_error ? "获取重试中" : "同步中...";
+          document.getElementById("almanacSub").textContent = w.last_error || "正在连接 Open-Meteo";
+        } else {
+          cp.textContent = "未设位置";
+          cp.className = "pill warn";
+        }
       }
     }
     if (lcdRes.ok) {

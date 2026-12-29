@@ -2,9 +2,10 @@
 //! Pages (cycled via L1/L2 or Web Studio):
 //! - Page 0: Dynamic Keymap HUD (supports Chinese labels, OW2 1:1 badge, Sky 3x5 Piano)
 //! - Page 1: Universal Music Player (Windows SMTC — NetEase/QQ/Spotify/Bilibili/Edge/PotPlayer!)
-//! - Page 2: System Monitor (CPU % + 60s rolling sparkline graph + RAM GB/%)
-//! - Page 3: Live Joystick & Key Telemetry (visual stick crosshair + mode + ViGEm status)
-//! - Page 4: AI Agent Status Interface (Antigravity/Codex/DSH hook + approval alert)
+//! - Page 2: Almanac & Local Weather (Date, Local Clock, Lunar/Regional Calendar, Live Weather + 14x14 Icon)
+//! - Page 3: System Monitor (CPU % + 60s rolling sparkline graph + RAM GB/%)
+//! - Page 4: Live Joystick & Key Telemetry (visual stick crosshair + mode + ViGEm status)
+//! - Page 5: AI Agent Status Interface (Antigravity/Codex/DSH hook + approval alert)
 
 use embedded_graphics::{
     mono_font::{ascii::FONT_5X7, ascii::FONT_6X10, MonoTextStyle},
@@ -18,38 +19,42 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use g13_core::{G13Key, InputState, JoystickMode, LcdBuffer, RgbColor};
 
 use crate::agent_server::{AgentRunState, AgentStatus};
+use crate::calendar::{format_custom_calendar, LocalDateTime};
 use crate::cjk_font::CjkFontRenderer;
-use crate::config::ProfileConfig;
+use crate::config::{AlmanacConfig, ProfileConfig};
 use crate::media_smtc::MediaSnapshot;
 use crate::sys_monitor::SysMetrics;
+use crate::weather::{WeatherKind, WeatherSnapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum LcdPage {
     KeymapHud = 0,
     MusicPlayer = 1,
-    SysMonitor = 2,
-    Telemetry = 3,
-    AgentStatus = 4,
+    AlmanacWeather = 2,
+    SysMonitor = 3,
+    Telemetry = 4,
+    AgentStatus = 5,
 }
 
 impl LcdPage {
     pub fn from_u8(v: u8) -> Self {
-        match v % 5 {
+        match v % 6 {
             0 => Self::KeymapHud,
             1 => Self::MusicPlayer,
-            2 => Self::SysMonitor,
-            3 => Self::Telemetry,
+            2 => Self::AlmanacWeather,
+            3 => Self::SysMonitor,
+            4 => Self::Telemetry,
             _ => Self::AgentStatus,
         }
     }
 
     pub fn next(self) -> Self {
-        Self::from_u8((self as u8 + 1) % 5)
+        Self::from_u8((self as u8 + 1) % 6)
     }
 
     pub fn prev(self) -> Self {
-        Self::from_u8((self as u8 + 4) % 5)
+        Self::from_u8((self as u8 + 5) % 6)
     }
 }
 
@@ -63,6 +68,8 @@ pub struct RenderContext<'a> {
     pub agent: &'a AgentStatus,
     pub media: &'a MediaSnapshot,
     pub sys: &'a SysMetrics,
+    pub weather: &'a WeatherSnapshot,
+    pub almanac_cfg: &'a AlmanacConfig,
     pub vigem_active: bool,
     pub mode_tag: &'a str,
     pub tick: u64,
@@ -78,6 +85,7 @@ pub fn render_lcd(
     match ctx.page {
         LcdPage::KeymapHud => render_keymap_hud(lcd, font, ctx),
         LcdPage::MusicPlayer => render_music_page(lcd, font, ctx),
+        LcdPage::AlmanacWeather => render_almanac_page(lcd, font, ctx),
         LcdPage::SysMonitor => render_sys_page(lcd, ctx),
         LcdPage::Telemetry => render_telemetry_page(lcd, ctx),
         LcdPage::AgentStatus => render_agent_page(lcd, font, ctx),
@@ -355,6 +363,222 @@ fn render_music_page(
             let _ = Rectangle::new(Point::new(bar_x + 1, 38), Size::new(fill, 3))
                 .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
                 .draw(lcd);
+        }
+    }
+}
+
+fn render_almanac_page(
+    lcd: &mut LcdBuffer,
+    font: &mut Option<CjkFontRenderer>,
+    ctx: &RenderContext<'_>,
+) {
+    let w = ctx.weather;
+    let dt = LocalDateTime::now_with_offset(w.utc_offset_seconds);
+    let header_left = dt.date_ascii();
+    let header_right = if w.ready {
+        format!(
+            "{:.0}..{:.0}C {}%",
+            w.temp_min_c.round(),
+            w.temp_max_c.round(),
+            w.humidity
+        )
+    } else if ctx.almanac_cfg.configured {
+        "SYNCING...".into()
+    } else {
+        "SET LOC".into()
+    };
+    draw_header(lcd, &header_left, &header_right);
+
+    // Clean vertical divider between Clock/Temp column (left) and City/Lunar column (right)
+    let _ = Line::new(Point::new(54, 11), Point::new(54, 41))
+        .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+        .draw(lcd);
+
+    let big_style = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
+    let small_style = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
+
+    // Left top: crisp local live clock HH:MM:SS
+    let _ = Text::new(&dt.time_ascii(), Point::new(3, 21), big_style).draw(lcd);
+
+    // Left bottom: 14x14 hand-crafted pixel weather icon + live temperature
+    draw_weather_icon(lcd, 3, 26, w.weather_kind);
+    let temp_str = if w.ready {
+        format!("{:.0}C", w.temp_c.round())
+    } else {
+        "--C".into()
+    };
+    let _ = Text::new(&temp_str, Point::new(21, 36), big_style).draw(lcd);
+
+    // Right column (x=57..158, 101px wide):
+    // Line 1: City + Weather condition (or setup prompt)
+    // Line 2: Lunar / Regional Custom Calendar (auto-adapted by country_code or user selection)
+    let cal_line = format_custom_calendar(
+        &dt,
+        &ctx.almanac_cfg.calendar_mode,
+        if w.ready {
+            &w.country_code
+        } else {
+            &ctx.almanac_cfg.country_code
+        },
+    );
+
+    let line1 = if w.ready {
+        format!("{} · {} {:.0}℃", w.city, w.weather_zh, w.temp_c.round())
+    } else if !ctx.almanac_cfg.configured {
+        "未设位置(去网页定位)".into()
+    } else if w.last_error.is_some() {
+        format!("{} · 网络重试中", ctx.almanac_cfg.city)
+    } else {
+        format!("{} · 获取天气中", ctx.almanac_cfg.city)
+    };
+
+    if let Some(ref mut f) = font {
+        f.draw_marquee(lcd, &line1, 57, 12, 101, ctx.tick, true);
+        f.draw_marquee(lcd, &cal_line, 57, 27, 101, ctx.tick, true);
+    } else {
+        let _ = Text::new(&truncate_ascii(&line1, 19), Point::new(57, 21), small_style).draw(lcd);
+        let _ = Text::new(&truncate_ascii(&cal_line, 19), Point::new(57, 35), small_style).draw(lcd);
+    }
+}
+
+/// Crisp 14x14 monochrome pixel weather icons crafted for the 160x43 G13 LCD.
+fn draw_weather_icon(lcd: &mut LcdBuffer, ox: usize, oy: usize, kind: WeatherKind) {
+    let bitmap: [&str; 14] = match kind {
+        WeatherKind::Clear => [
+            "......#.......",
+            ".#....#....#..",
+            "..#.......#...",
+            "....#####.....",
+            "...#######....",
+            "...#######....",
+            "##.#######.##.",
+            "...#######....",
+            "...#######....",
+            "....#####.....",
+            "..#.......#...",
+            ".#....#....#..",
+            "......#.......",
+            "..............",
+        ],
+        WeatherKind::PartlyCloudy => [
+            "...#..........",
+            ".#.###.#......",
+            "..#####.......",
+            "#.#####.......",
+            "..###..####...",
+            ".....#######..",
+            "....#########.",
+            "..###########.",
+            ".############.",
+            ".############.",
+            "..##########..",
+            "..............",
+            "..............",
+            "..............",
+        ],
+        WeatherKind::Cloudy => [
+            "..............",
+            "..............",
+            ".....####.....",
+            "...########...",
+            "..##########..",
+            ".############.",
+            "##############",
+            "##############",
+            "##############",
+            ".############.",
+            "..............",
+            "..............",
+            "..............",
+            "..............",
+        ],
+        WeatherKind::Fog => [
+            "..............",
+            "....#####.....",
+            "..#########...",
+            ".###########..",
+            "..............",
+            ".############.",
+            "..............",
+            "..###########.",
+            "..............",
+            ".###########..",
+            "..............",
+            "...########...",
+            "..............",
+            "..............",
+        ],
+        WeatherKind::Rain => [
+            "....#####.....",
+            "..#########...",
+            ".###########..",
+            "#############.",
+            "#############.",
+            ".###########..",
+            "..............",
+            "..#...#...#...",
+            ".#...#...#....",
+            "..............",
+            "...#...#...#..",
+            "..#...#...#...",
+            "..............",
+            "..............",
+        ],
+        WeatherKind::Snow => [
+            "......#.......",
+            "..#...#...#...",
+            "...#..#..#....",
+            "....#####.....",
+            "..#########...",
+            "####.###.####.",
+            "....#####.....",
+            "..#########...",
+            "....#####.....",
+            "...#..#..#....",
+            "..#...#...#...",
+            "......#.......",
+            "..............",
+            "..............",
+        ],
+        WeatherKind::Storm => [
+            "....#####.....",
+            "..#########...",
+            ".###########..",
+            "#############.",
+            ".###########..",
+            "......###.....",
+            ".....###......",
+            "....#####.....",
+            ".......##.....",
+            "......##......",
+            ".....##.......",
+            "....#.........",
+            "..............",
+            "..............",
+        ],
+        WeatherKind::Unknown => [
+            "..............",
+            "....#####.....",
+            "...##...##....",
+            "........##....",
+            ".......##.....",
+            "......##......",
+            "......##......",
+            "..............",
+            "......##......",
+            "......##......",
+            "..............",
+            "..............",
+            "..............",
+            "..............",
+        ],
+    };
+
+    for (y, row) in bitmap.iter().enumerate() {
+        for (x, ch) in row.bytes().enumerate() {
+            if ch == b'#' {
+                lcd.set_pixel(ox + x, oy + y, true);
+            }
         }
     }
 }

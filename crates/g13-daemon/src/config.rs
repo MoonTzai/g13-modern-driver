@@ -117,6 +117,46 @@ impl RgbCalibrationConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlmanacConfig {
+    /// False until user explicitly triggers auto-locate or manually sets a city/coordinates.
+    #[serde(default)]
+    pub configured: bool,
+    #[serde(default = "default_city")]
+    pub city: String,
+    #[serde(default = "default_country_code")]
+    pub country_code: String,
+    #[serde(default)]
+    pub latitude: f64,
+    #[serde(default)]
+    pub longitude: f64,
+    /// "auto" | "chinese_lunar" | "japanese_wareki" | "islamic_hijri" | "thai_buddhist" | "western"
+    #[serde(default = "default_cal_mode")]
+    pub calendar_mode: String,
+    /// Weather refresh interval in minutes (minimum 5, default 15).
+    #[serde(default = "default_weather_refresh_mins")]
+    pub refresh_mins: u64,
+}
+
+fn default_city() -> String { "未设置".into() }
+fn default_country_code() -> String { "CN".into() }
+fn default_cal_mode() -> String { "auto".into() }
+fn default_weather_refresh_mins() -> u64 { 15 }
+
+impl Default for AlmanacConfig {
+    fn default() -> Self {
+        Self {
+            configured: false,
+            city: default_city(),
+            country_code: default_country_code(),
+            latitude: 0.0,
+            longitude: 0.0,
+            calendar_mode: default_cal_mode(),
+            refresh_mins: default_weather_refresh_mins(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default = "default_http_port")]
     pub http_port: u16,
@@ -126,6 +166,8 @@ pub struct AppConfig {
     pub screen_protection: ScreenProtectionConfig,
     #[serde(default)]
     pub rgb_calibration: RgbCalibrationConfig,
+    #[serde(default)]
+    pub almanac: AlmanacConfig,
     #[serde(default)]
     pub profiles: Vec<ProfileConfig>,
 }
@@ -371,6 +413,7 @@ pub fn default_config() -> AppConfig {
         enable_virtual_gamepad: true,
         screen_protection: ScreenProtectionConfig::default(),
         rgb_calibration: RgbCalibrationConfig::default(),
+        almanac: AlmanacConfig::default(),
         profiles: vec![
             ProfileConfig {
                 id: "default".into(),

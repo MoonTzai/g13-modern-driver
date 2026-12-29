@@ -67,6 +67,22 @@
         <button onclick="setPage(4)">遥测</button>
         <button onclick="setPage(5)">AI接口</button>
       </div>
+      <div class="row" style="font-size:12px;color:var(--muted);margin-bottom:0;justify-content:space-between">
+        <span style="display:flex;align-items:center;gap:5px">
+          启动首页:
+          <select id="defaultPageSel" onchange="updateStartupPage()" style="padding:3px 6px;font-size:12px">
+            <option value="almanac">万年历</option>
+            <option value="keymap">键位 HUD</option>
+            <option value="music">音乐</option>
+            <option value="sys">系统监控</option>
+            <option value="telemetry">遥测</option>
+            <option value="agent">AI 接口</option>
+          </select>
+        </span>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;color:var(--text)">
+          <input type="checkbox" id="rememberPageChk" onchange="updateStartupPage()" /> 记忆上次页面
+        </label>
+      </div>
     </div>
 
     <div class="card">
@@ -259,6 +275,8 @@ async function loadAll() {
     appConfig.almanac = { configured: false, city: "未设置", country_code: "CN", latitude: 0, longitude: 0, calendar_mode: "auto", refresh_mins: 15 };
   }
   document.getElementById("calModeSel").value = appConfig.almanac.calendar_mode || "auto";
+  document.getElementById("defaultPageSel").value = appConfig.default_page || "almanac";
+  document.getElementById("rememberPageChk").checked = !!appConfig.remember_last_page;
   document.getElementById("vigemEnableChk").checked = appConfig.enable_virtual_gamepad !== false;
   const auto = await (await fetch("/api/autostart")).json();
   document.getElementById("autostartChk").checked = !!auto.enabled;
@@ -495,7 +513,14 @@ function testRgb(r, g, b, name) {
 }
 
 function setPage(p) {
+  appConfig.last_page = p;
   fetch("/api/page", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ page: p }) });
+}
+
+function updateStartupPage() {
+  appConfig.default_page = document.getElementById("defaultPageSel").value || "almanac";
+  appConfig.remember_last_page = document.getElementById("rememberPageChk").checked;
+  saveConfig();
 }
 
 async function mediaCmd(cmd) {

@@ -292,7 +292,14 @@ fn run_session(
     );
 
     let mut lcd = LcdBuffer::new();
-    let mut page = LcdPage::from_u8(app_cfg.parsed_default_page_index());
+    let initial_page_idx = if app_cfg.remember_last_page {
+        app_cfg.last_page
+    } else {
+        app_cfg.parsed_default_page_index()
+    };
+    let mut page = LcdPage::from_u8(initial_page_idx);
+    let mut last_persisted_page = app_cfg.last_page;
+    let mut page_dirty_since: Option<Instant> = None;
     let mut backlight_enabled = true;
     let mut last_rgb = RgbColor::OFF;
     let mut last_mleds = MLeds::default();
@@ -315,10 +322,29 @@ fn run_session(
         if tray_signals.should_exit.load(Ordering::SeqCst)
             || shared.lock().unwrap().elevate_exit_requested
         {
+            if app_cfg.remember_last_page && app_cfg.last_page != page as u8 {
+                persist_last_page(app_cfg, cfg_path, shared, page as u8);
+            }
             injector.release_wasd();
             vigem.reset_and_unplug();
             tray_signals.should_exit.store(true, Ordering::SeqCst);
             return Ok(());
+        }
+
+        // Debounced persistence of last LCD page (survives sudden Windows shutdown/reboot)
+        let cur_page_idx = page as u8;
+        if app_cfg.remember_last_page && cur_page_idx != last_persisted_page {
+            match page_dirty_since {
+                None => page_dirty_since = Some(Instant::now()),
+                Some(t) if t.elapsed() >= Duration::from_secs(2) => {
+                    persist_last_page(app_cfg, cfg_path, shared, cur_page_idx);
+                    last_persisted_page = cur_page_idx;
+                    page_dirty_since = None;
+                }
+                _ => {}
+            }
+        } else {
+            page_dirty_since = None;
         }
 
         // Handle Windows 11 sleep/wake recovery automatically!
@@ -749,6 +775,21 @@ fn run_session(
             shared.lock().unwrap().update_lcd_mirror(&lcd);
             transport.write_lcd(&lcd)?;
         }
+    }
+}
+
+fn persist_last_page(
+    app_cfg: &mut AppConfig,
+    cfg_path: &PathBuf,
+    shared: &Arc<Mutex<SharedGatewayState>>,
+    page_idx: u8,
+) {
+    app_cfg.last_page = page_idx;
+    if let Ok(mut st) = shared.lock() {
+        st.current_config.last_page = page_idx;
+    }
+    if let Ok(toml_text) = toml::to_string_pretty(app_cfg) {
+        let _ = std::fs::write(cfg_path, toml_text);
     }
 }
 

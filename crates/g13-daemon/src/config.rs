@@ -165,6 +165,12 @@ pub struct AppConfig {
     /// Default LCD home page shown on startup: "almanac" | "keymap" | "music" | "sys" | "telemetry" | "agent".
     #[serde(default = "default_lcd_page")]
     pub default_page: String,
+    /// When true, remember and restore the last active LCD page across restarts/reboots.
+    #[serde(default)]
+    pub remember_last_page: bool,
+    /// Persisted last active LCD page index (0..5) used when `remember_last_page = true`.
+    #[serde(default = "default_last_page")]
+    pub last_page: u8,
     #[serde(default)]
     pub screen_protection: ScreenProtectionConfig,
     #[serde(default)]
@@ -177,6 +183,10 @@ pub struct AppConfig {
 
 fn default_lcd_page() -> String {
     "almanac".into()
+}
+
+fn default_last_page() -> u8 {
+    2 // Almanac & Weather
 }
 
 impl AppConfig {
@@ -433,6 +443,8 @@ pub fn default_config() -> AppConfig {
         http_port: 19130,
         enable_virtual_gamepad: true,
         default_page: default_lcd_page(),
+        remember_last_page: false,
+        last_page: default_last_page(),
         screen_protection: ScreenProtectionConfig::default(),
         rgb_calibration: RgbCalibrationConfig::default(),
         almanac: AlmanacConfig::default(),

@@ -292,7 +292,7 @@ fn run_session(
     );
 
     let mut lcd = LcdBuffer::new();
-    let mut page = LcdPage::KeymapHud;
+    let mut page = LcdPage::from_u8(app_cfg.parsed_default_page_index());
     let mut backlight_enabled = true;
     let mut last_rgb = RgbColor::OFF;
     let mut last_mleds = MLeds::default();

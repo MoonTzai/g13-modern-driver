@@ -162,6 +162,9 @@ pub struct AppConfig {
     pub http_port: u16,
     #[serde(default = "default_true")]
     pub enable_virtual_gamepad: bool,
+    /// Default LCD home page shown on startup: "almanac" | "keymap" | "music" | "sys" | "telemetry" | "agent".
+    #[serde(default = "default_lcd_page")]
+    pub default_page: String,
     #[serde(default)]
     pub screen_protection: ScreenProtectionConfig,
     #[serde(default)]
@@ -170,6 +173,24 @@ pub struct AppConfig {
     pub almanac: AlmanacConfig,
     #[serde(default)]
     pub profiles: Vec<ProfileConfig>,
+}
+
+fn default_lcd_page() -> String {
+    "almanac".into()
+}
+
+impl AppConfig {
+    pub fn parsed_default_page_index(&self) -> u8 {
+        match self.default_page.trim().to_ascii_lowercase().as_str() {
+            "keymap" | "hud" | "0" => 0,
+            "music" | "media" | "1" => 1,
+            "almanac" | "weather" | "calendar" | "2" => 2,
+            "sys" | "monitor" | "3" => 3,
+            "telemetry" | "joy" | "4" => 4,
+            "agent" | "ai" | "5" => 5,
+            _ => 2, // Default home page: Almanac & Weather
+        }
+    }
 }
 
 fn default_http_port() -> u16 {
@@ -411,6 +432,7 @@ pub fn default_config() -> AppConfig {
     AppConfig {
         http_port: 19130,
         enable_virtual_gamepad: true,
+        default_page: default_lcd_page(),
         screen_protection: ScreenProtectionConfig::default(),
         rgb_calibration: RgbCalibrationConfig::default(),
         almanac: AlmanacConfig::default(),

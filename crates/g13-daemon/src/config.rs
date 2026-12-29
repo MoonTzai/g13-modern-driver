@@ -188,6 +188,7 @@ impl ProfileConfig {
 
     pub fn parsed_joy_mode(&self) -> JoystickMode {
         match self.joystick_mode.to_ascii_lowercase().as_str() {
+            "xinput_r" | "xinput_right" | "right_stick" => JoystickMode::AnalogXInputRight,
             "xinput" | "analog" => JoystickMode::AnalogXInput,
             "shuttle" | "adobe" => JoystickMode::AnalogShuttle,
             "disabled" | "off" => JoystickMode::Disabled,
@@ -567,7 +568,7 @@ pub fn default_config() -> AppConfig {
                 processes: vec!["Sky.exe".into()],
                 rgb: [120, 210, 255],
                 pure_one_to_one: false,
-                joystick_mode: "xinput".into(),
+                joystick_mode: "xinput_r".into(),
                 deadzone: 18,
                 shuttle_keys: None,
                 layers: vec![

@@ -6,8 +6,10 @@ pub enum JoystickMode {
     Disabled,
     /// 8-way digital directions (e.g. WASD or arrow keys).
     Digital8Way,
-    /// True analog XInput left stick (-32768..32767), ideal for Sky: Children of the Light.
+    /// True analog XInput left stick (-32768..32767) for movement.
     AnalogXInput,
+    /// True analog XInput right stick (-32768..32767) for camera control (zero overlap with WASD).
+    AnalogXInputRight,
     /// Variable-speed shuttle/scroll pulses proportional to stick deflection (Adobe timeline/brush).
     AnalogShuttle,
 }
@@ -104,7 +106,7 @@ impl JoystickProcessor {
                     down: dy_raw <= -th,
                 })
             }
-            JoystickMode::AnalogXInput => {
+            JoystickMode::AnalogXInput | JoystickMode::AnalogXInputRight => {
                 let x = scale_to_i16(dx, 127 - dz, self.config.curve_percent);
                 let y = scale_to_i16(dy, 127 - dz, self.config.curve_percent);
                 JoystickOutput::Analog { x, y }

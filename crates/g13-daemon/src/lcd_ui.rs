@@ -152,7 +152,8 @@ fn draw_header(lcd: &mut LcdBuffer, left: &str, right: &str) {
 fn joy_tag(mode: JoystickMode) -> &'static str {
     match mode {
         JoystickMode::Digital8Way => "WASD",
-        JoystickMode::AnalogXInput => "XINP",
+        JoystickMode::AnalogXInput => "XINL",
+        JoystickMode::AnalogXInputRight => "XINR",
         JoystickMode::AnalogShuttle => "SHTL",
         JoystickMode::Disabled => "OFF",
     }

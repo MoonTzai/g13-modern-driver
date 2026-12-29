@@ -446,7 +446,8 @@ fn run_session(
                                 }
                             } else {
                                 joy_proc.config.mode = match joy_proc.config.mode {
-                                    JoystickMode::Digital8Way => JoystickMode::AnalogXInput,
+                                    JoystickMode::Digital8Way => JoystickMode::AnalogXInputRight,
+                                    JoystickMode::AnalogXInputRight => JoystickMode::AnalogXInput,
                                     JoystickMode::AnalogXInput => JoystickMode::AnalogShuttle,
                                     JoystickMode::AnalogShuttle => JoystickMode::Disabled,
                                     JoystickMode::Disabled => JoystickMode::Digital8Way,
@@ -512,7 +513,11 @@ fn run_session(
             JoystickOutput::Analog { x, y } => {
                 injector.release_wasd();
                 if inject_enabled && app_cfg.enable_virtual_gamepad {
-                    vigem.update_left_stick(x, y);
+                    if joy_proc.config.mode == JoystickMode::AnalogXInputRight {
+                        vigem.update_right_stick(x, y);
+                    } else {
+                        vigem.update_left_stick(x, y);
+                    }
                 }
             }
             JoystickOutput::Shuttle { dx, dy } => {

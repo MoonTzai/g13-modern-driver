@@ -10,7 +10,7 @@ pub struct VigemGamepad {
     target: Option<Xbox360Wired<Client>>,
     driver_installed: bool,
     unavailable_warned: bool,
-    last_xy: (i16, i16),
+    last_sticks: (i16, i16, i16, i16),
 }
 
 impl VigemGamepad {
@@ -23,7 +23,7 @@ impl VigemGamepad {
             target: None,
             driver_installed: installed,
             unavailable_warned: false,
-            last_xy: (0, 0),
+            last_sticks: (0, 0, 0, 0),
         }
     }
 
@@ -72,31 +72,42 @@ impl VigemGamepad {
     }
 
     pub fn update_left_stick(&mut self, x: i16, y: i16) {
+        self.update_sticks(x, y, 0, 0);
+    }
+
+    pub fn update_right_stick(&mut self, x: i16, y: i16) {
+        self.update_sticks(0, 0, x, y);
+    }
+
+    fn update_sticks(&mut self, lx: i16, ly: i16, rx: i16, ry: i16) {
         if !self.ensure_plugged_in() {
             return;
         }
-        if self.last_xy == (x, y) {
+        let next = (lx, ly, rx, ry);
+        if self.last_sticks == next {
             return;
         }
         if let Some(ref mut target) = self.target {
             let report = XGamepad {
-                thumb_lx: x,
-                thumb_ly: y,
+                thumb_lx: lx,
+                thumb_ly: ly,
+                thumb_rx: rx,
+                thumb_ry: ry,
                 ..Default::default()
             };
             if target.update(&report).is_ok() {
-                self.last_xy = (x, y);
+                self.last_sticks = next;
             }
         }
     }
 
-    /// Neutralize left stick to (0, 0) WITHOUT unplugging the virtual controller.
+    /// Neutralize both sticks to (0, 0) WITHOUT unplugging the virtual controller.
     /// Avoids spamming Windows `WM_DEVICECHANGE` on Alt-Tab (which resets real Xbox controllers!).
     pub fn center_neutral(&mut self) {
-        if self.target.is_some() && self.last_xy != (0, 0) {
+        if self.target.is_some() && self.last_sticks != (0, 0, 0, 0) {
             if let Some(ref mut target) = self.target {
                 let _ = target.update(&XGamepad::default());
-                self.last_xy = (0, 0);
+                self.last_sticks = (0, 0, 0, 0);
             }
         }
     }
@@ -105,7 +116,7 @@ impl VigemGamepad {
         if let Some(mut target) = self.target.take() {
             let _ = target.update(&XGamepad::default());
             let _ = target.unplug();
-            self.last_xy = (0, 0);
+            self.last_sticks = (0, 0, 0, 0);
             info!("ViGEmBus virtual Xbox 360 controller unplugged");
         }
     }

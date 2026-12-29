@@ -246,7 +246,7 @@ rgb = [
     255,
 ]
 pure_one_to_one = false
-joystick_mode = "xinput"
+joystick_mode = "xinput_r"
 deadzone = 18
 
 [[profiles.layers]]

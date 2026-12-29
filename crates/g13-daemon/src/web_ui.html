@@ -162,15 +162,29 @@
     <div class="row" id="extraKeys"></div>
 
     <div class="editor-box">
-      <div class="row" style="margin-bottom:6px">
+      <div class="row" style="margin-bottom:6px;justify-content:space-between">
         <strong id="editingKeyName">点击上方任意按键进行编辑</strong>
+        <button id="recordKeyBtn" onclick="toggleKeyRecord()" title="点击后直接按物理键盘上的按键或组合键自动录入">🎹 录制按键</button>
       </div>
-      <div class="row" style="margin-bottom:0">
+      <div class="row" style="margin-bottom:8px">
         <label style="font-size:12px">按键动作:</label>
-        <input type="text" id="keyActionInp" placeholder="如 W / Ctrl+Z / MediaPlay / LayerHold:1" style="flex:1" />
-        <label style="font-size:12px">LCD标签(支持中文):</label>
-        <input type="text" id="keyLabelInp" placeholder="如 撤销 / 笔刷" style="width:110px" />
-        <button class="primary" onclick="applyKeyEdit()">应用到键位</button>
+        <input type="text" id="keyActionInp" placeholder="点右上角“录制按键”或输入 Esc / W / Ctrl+Z" style="flex:1" />
+        <label style="font-size:12px">LCD标签(中文):</label>
+        <input type="text" id="keyLabelInp" placeholder="如 退出 / 撤销" style="width:110px" />
+        <button class="primary" onclick="applyKeyEdit(true)">应用并保存</button>
+      </div>
+      <div class="row" style="margin-bottom:0;font-size:11px;color:var(--muted)">
+        <span>快捷填入:</span>
+        <button style="padding:2px 7px;font-size:11px" onclick="quickSetKey('Esc','ESC')">Esc</button>
+        <button style="padding:2px 7px;font-size:11px" onclick="quickSetKey('Space','SPC')">Space</button>
+        <button style="padding:2px 7px;font-size:11px" onclick="quickSetKey('Enter','ENT')">Enter</button>
+        <button style="padding:2px 7px;font-size:11px" onclick="quickSetKey('Tab','TAB')">Tab</button>
+        <button style="padding:2px 7px;font-size:11px" onclick="quickSetKey('Shift','SHF')">Shift</button>
+        <button style="padding:2px 7px;font-size:11px" onclick="quickSetKey('Ctrl','CTL')">Ctrl</button>
+        <button style="padding:2px 7px;font-size:11px" onclick="quickSetKey('Alt','ALT')">Alt</button>
+        <button style="padding:2px 7px;font-size:11px" onclick="quickSetKey('Backspace','BS')">Backspace</button>
+        <button style="padding:2px 7px;font-size:11px" onclick="quickSetKey('Delete','DEL')">Del</button>
+        <button style="padding:2px 7px;font-size:11px" onclick="quickSetKey('','')">清空</button>
       </div>
     </div>
   </div>
@@ -314,15 +328,71 @@ function selectKey(k) {
   document.getElementById("keyLabelInp").value = (layer.labels && layer.labels[k]) || "";
 }
 
-function applyKeyEdit() {
+function applyKeyEdit(alsoSave = false) {
   const layer = appConfig.profiles[curProfileIdx].layers[curLayerIdx];
   const act = document.getElementById("keyActionInp").value.trim();
   const lbl = document.getElementById("keyLabelInp").value.trim();
   if (act) layer.keys[selectedKey] = act; else delete layer.keys[selectedKey];
   if (lbl) layer.labels[selectedKey] = lbl; else delete layer.labels[selectedKey];
   renderEditor();
-  showToast(`已更新 ${selectedKey}（点击右上角“保存并热重载”生效）`);
+  if (alsoSave) saveConfig();
+  else showToast(`已更新 ${selectedKey}（点击右上角“保存并热重载”生效）`);
 }
+
+function quickSetKey(act, lbl) {
+  document.getElementById("keyActionInp").value = act;
+  if (!act) document.getElementById("keyLabelInp").value = "";
+  else if (!document.getElementById("keyLabelInp").value.trim()) document.getElementById("keyLabelInp").value = lbl;
+  applyKeyEdit(true);
+}
+
+let recordingKey = false;
+function toggleKeyRecord() {
+  recordingKey = !recordingKey;
+  const btn = document.getElementById("recordKeyBtn");
+  if (recordingKey) {
+    btn.textContent = "⏹ 请按下任意键 (点此取消)";
+    btn.className = "active";
+    document.getElementById("keyActionInp").focus();
+  } else {
+    btn.textContent = "🎹 录制按键";
+    btn.className = "";
+  }
+}
+
+function mapDomKey(e) {
+  const map = {
+    Escape: "Esc", " ": "Space", Enter: "Enter", Tab: "Tab",
+    Backspace: "Backspace", Delete: "Delete",
+    ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right",
+    Home: "Home", End: "End", PageUp: "PgUp", PageDown: "PgDn",
+    Control: "Ctrl", Shift: "Shift", Alt: "Alt", Meta: "Win",
+  };
+  if (map[e.key]) return map[e.key];
+  if (/^F([1-9]|1[0-2])$/.test(e.key)) return e.key;
+  if (e.key.length === 1) return e.key.toUpperCase();
+  return null;
+}
+
+window.addEventListener("keydown", (e) => {
+  if (!recordingKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const keyName = mapDomKey(e);
+  if (!keyName) return;
+  const isModOnly = ["Ctrl", "Shift", "Alt", "Win"].includes(keyName);
+  const parts = [];
+  if (!isModOnly) {
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.altKey) parts.push("Alt");
+    if (e.metaKey) parts.push("Win");
+  }
+  parts.push(keyName);
+  document.getElementById("keyActionInp").value = parts.join("+");
+  toggleKeyRecord();
+  applyKeyEdit(true);
+}, true);
 
 function updateProfileMeta() {
   const p = appConfig.profiles[curProfileIdx];
@@ -411,9 +481,23 @@ function toggleVigemEnable() {
 }
 
 async function saveConfig() {
+  // Auto-commit any pending text currently typed in the key editor box!
+  const actInp = document.getElementById("keyActionInp");
+  const lblInp = document.getElementById("keyLabelInp");
+  const layer = appConfig.profiles[curProfileIdx]?.layers?.[curLayerIdx];
+  if (layer && actInp && lblInp) {
+    const act = actInp.value.trim();
+    const lbl = lblInp.value.trim();
+    if (act) layer.keys[selectedKey] = act; else delete layer.keys[selectedKey];
+    if (lbl) layer.labels[selectedKey] = lbl; else delete layer.labels[selectedKey];
+  }
   const res = await fetch("/api/config", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(appConfig) });
-  if (res.ok) showToast("已保存到 config.toml 并热重载成功！");
-  else showToast("保存失败: " + await res.text());
+  if (res.ok) {
+    renderEditor();
+    showToast("已保存到 config.toml 并热重载成功！");
+  } else {
+    showToast("保存失败: " + await res.text());
+  }
 }
 
 document.getElementById("autostartChk").addEventListener("change", async (e) => {

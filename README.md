@@ -51,6 +51,15 @@ winget install -e --id ViGEm.ViGEmBus
 2. 将原文件重命名为 **`LogitechLedEnginesWrapper.orig.dll`**（务必保留，用于继续驱动 G710！）。
 3. 将本仓库编译生成的 **`target\release\LogitechLedEnginesWrapper.dll`** 复制到该目录即可。
 
+### 4. 与罗技 LGS（如 G710 键盘）共存且彻底消除 LGS 干扰（WinUSB 隔离）
+如果你同时插着需要老版 LGS（如 9.02.65）的 **G710**，LGS 会抢占 G13 的原生 HID 接口。只需一次性把 **仅 G13 (`046D:C21C`)** 换绑为微软自带 `WinUSB`，即可让 LGS 彻底看不见 G13，而 G710 100% 不受影响：
+1. 下载并打开免费开源工具 **[Zadig](https://zadig.akeo.ie/)**（也可用 `winget install -e --id akeo.ie.Zadig`）；
+2. 点击顶部菜单 **`Options` → 勾选 `List All Devices`**；
+3. 在下拉列表选中 **`Logitech G13`**，**务必核对 USB ID 为 `046D C21C`**（⚠️ 千万不要误选成 G710 的 `046D C24D`！）；
+4. 右侧目标驱动选择 **`WinUSB`**，点击 **`Replace Driver`**；
+5. 重启 `g13-daemon.exe`，控制台顶部徽章会自动变为绿色 **`模式1 WinUSB (LGS已隔离 ✓)`**，此后 LGS 永不再抢屏/抢灯/抢键。
+   *(随时可逆：在设备管理器卸载 G13 设备并勾选“删除驱动程序软件”，重新插拔即可秒恢复原厂 HID。)*
+
 ---
 
 ## 实体按键导航（屏幕下方 L1–L4 & BD）

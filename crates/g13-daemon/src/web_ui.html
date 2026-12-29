@@ -528,8 +528,10 @@ async function pollLive() {
         canvas.style.borderColor = `rgba(${r},${g},${b},0.65)`;
         canvas.style.boxShadow = `0 0 20px rgba(${r},${g},${b},0.32)`;
       }
-      document.getElementById("modePill").textContent = st.transport_mode === "BRG" ? "模式2 硬件桥接" : "模式1 原生HID";
-      document.getElementById("modePill").className = "pill good";
+      const mp = document.getElementById("modePill");
+      if (st.transport_mode === "BRG") { mp.textContent = "模式2 硬件桥接 ✓"; mp.className = "pill good"; }
+      else if (st.transport_mode === "USB") { mp.textContent = "模式1 WinUSB (LGS已隔离 ✓)"; mp.className = "pill good"; }
+      else { mp.textContent = "模式1 原生HID"; mp.className = "pill"; }
       const vp = document.getElementById("vigemPill");
       if (st.vigem_active) { vp.textContent = "XInput: 手柄运行中 ✓"; vp.className = "pill good"; }
       else if (st.vigem_installed) { vp.textContent = "XInput: 已就绪(待机)"; vp.className = "pill good"; }

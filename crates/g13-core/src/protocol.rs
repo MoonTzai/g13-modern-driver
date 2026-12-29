@@ -120,11 +120,11 @@ pub struct InputState {
 
 impl InputState {
     pub fn from_report(buf: &[u8]) -> Option<Self> {
-        if buf.len() < G13_INPUT_LEN {
+        if buf.len() < 7 {
             return None;
         }
-        // Accept either Report ID 0x01 or raw 7-byte offset if stripped
-        let (joy_x, joy_y, b3, b4, b5, b6, b7) = if buf[0] == REPORT_ID_INPUT {
+        // Accept either 8-byte Report ID 0x01 or 7-byte raw payload without Report ID
+        let (joy_x, joy_y, b3, b4, b5, b6, b7) = if buf.len() >= G13_INPUT_LEN && buf[0] == REPORT_ID_INPUT {
             (buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7])
         } else {
             (buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6])

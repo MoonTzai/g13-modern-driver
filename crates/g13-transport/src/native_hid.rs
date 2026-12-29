@@ -52,11 +52,14 @@ impl NativeHidTransport {
             .to_string_lossy()
             .into_owned();
 
-        let handle = unsafe {
+        // Try exclusive access first (dwShareMode = 0) so LGS cannot hijack G13 if started later;
+        // fall back cleanly to shared mode if LGS already holds an open handle.
+        let mut exclusive = true;
+        let mut handle = unsafe {
             CreateFileW(
                 path_wide.as_ptr(),
                 GENERIC_READ | GENERIC_WRITE,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                0,
                 ptr::null(),
                 OPEN_EXISTING,
                 FILE_FLAG_OVERLAPPED,
@@ -64,11 +67,32 @@ impl NativeHidTransport {
             )
         };
         if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            exclusive = false;
+            handle = unsafe {
+                CreateFileW(
+                    path_wide.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    ptr::null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED,
+                    ptr::null_mut(),
+                )
+            };
+        }
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
             let err = unsafe { GetLastError() };
             return Err(TransportError::Io {
                 code: err,
                 msg: format!("CreateFileW failed for {path_str}"),
             });
+        }
+        if exclusive {
+            info!("Acquired EXCLUSIVE Native HID lock on G13 (LGS blocked from hijacking G13)");
+        } else {
+            tracing::warn!(
+                "Opened G13 in SHARED Native HID mode (LGS may interfere). Bind 046D:C21C to WinUSB via Zadig for 100% permanent isolation."
+            );
         }
 
         // Double-check exact VID/PID to guarantee we never open G710 (0xC24D) or any other device.

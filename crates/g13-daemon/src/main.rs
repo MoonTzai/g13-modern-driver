@@ -161,6 +161,7 @@ fn run_smoke_test(app_cfg: &AppConfig) {
     };
 
     let mode_tag = match transport.mode() {
+        TransportMode::DirectWinUsb => "USB",
         TransportMode::DirectNativeHid => "HID",
         TransportMode::HardwareBridge => "BRG",
     };
@@ -258,6 +259,7 @@ fn run_session(
 ) -> Result<(), g13_transport::TransportError> {
     let mode = transport.mode();
     let mode_tag = match mode {
+        TransportMode::DirectWinUsb => "USB",
         TransportMode::DirectNativeHid => "HID",
         TransportMode::HardwareBridge => "BRG",
     };

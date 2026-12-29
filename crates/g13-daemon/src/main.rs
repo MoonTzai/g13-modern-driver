@@ -374,6 +374,7 @@ fn run_session(
     let mut last_window_poll = Instant::now() - Duration::from_secs(1);
     let mut last_lcd_draw = Instant::now() - Duration::from_secs(1);
     let mut last_activity = Instant::now();
+    let mut screen_was_idle = false;
     let mut last_wash = Instant::now();
     let mut wash_until: Option<Instant> = None;
     let mut prev_timer_state = TimerState::Idle;
@@ -524,6 +525,7 @@ fn run_session(
             }
             let joy_moved = (inp.joy_x as i32 - joy_center.0 as i32).abs() > joy_proc.config.deadzone as i32
                 || (inp.joy_y as i32 - joy_center.1 as i32).abs() > joy_proc.config.deadzone as i32;
+            let waking_from_idle = screen_was_idle;
             if key_changed || joy_moved {
                 last_activity = now;
             }
@@ -540,6 +542,20 @@ fn run_session(
                             l,
                             prof.pure_one_to_one,
                         );
+                    }
+                    Action::SystemTrigger(id)
+                        if waking_from_idle
+                            && matches!(
+                                id,
+                                sys_action::LCD_PREV_PAGE
+                                    | sys_action::LCD_NEXT_PAGE
+                                    | sys_action::CYCLE_JOY_MODE
+                                    | sys_action::LCD_ACTION_2
+                            ) =>
+                    {
+                        // Swallow L1-L4 while waking from screensaver/dim/sleep so the screen
+                        // simply returns to the exact page active before idle.
+                        info!("Woke LCD from screensaver/sleep via L1-L4 (action suppressed)");
                     }
                     Action::SystemTrigger(id) => match id {
                         sys_action::LCD_PREV_PAGE => {
@@ -774,6 +790,7 @@ fn run_session(
         } else {
             ScreenPowerState::Active
         };
+        screen_was_idle = power_state != ScreenPowerState::Active;
 
         let power_tag = match power_state {
             ScreenPowerState::Active => "active",

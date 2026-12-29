@@ -550,6 +550,84 @@
   }
   .hw-key.unbound .kact { color: #566074; font-weight: 500; text-shadow: none; }
 
+  /* Trapezoidal Beveled Keys (G8, G14, G15, G19, G20, G22) — unified 3D keycap material with rounded corners & shadow */
+  .hw-key.poly-key {
+    background: transparent !important;
+    border: none;
+    border-radius: 0;
+    box-shadow: none !important;
+    overflow: visible;
+  }
+  .hw-key.poly-key .kid,
+  .hw-key.poly-key .kact,
+  .hw-key.poly-key .klbl {
+    position: relative;
+    z-index: 2;
+  }
+  .hw-key.poly-key .kid { position: absolute; }
+  .hw-key.poly-left { padding: 12px 5px 3px 15px; }
+  .hw-key.poly-left .kid { left: 9px; }
+  .hw-key.poly-right { padding: 12px 15px 3px 5px; }
+  .hw-key .poly-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+    z-index: 1;
+    filter: drop-shadow(0 4px 5px rgba(0, 0, 0, 0.58));
+  }
+  .hw-key.poly-key.selected .poly-svg {
+    filter: drop-shadow(0 4px 10px rgba(56, 189, 248, 0.35));
+  }
+  .hw-key .poly-face {
+    fill: url(#keyGradDef);
+    stroke: none;
+  }
+  .hw-key:hover .poly-face {
+    fill: url(#keyGradHov);
+  }
+  .hw-key.selected .poly-face {
+    fill: url(#keyGradSel);
+  }
+  .hw-key .poly-rim-top {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.22);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    transition: stroke 0.15s;
+  }
+  .hw-key:hover .poly-rim-top {
+    stroke: rgba(255, 255, 255, 0.48);
+  }
+  .hw-key .poly-rim-bot {
+    fill: none;
+    stroke: rgba(0, 0, 0, 0.72);
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+  }
+  .hw-key .poly-rim-sel {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+  }
+  .hw-key.selected .poly-rim-top,
+  .hw-key.selected .poly-rim-bot {
+    stroke: transparent;
+  }
+  .hw-key.selected .poly-rim-sel {
+    stroke: var(--accent);
+  }
+  .hw-key .poly-top-hi {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.14);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    stroke-linecap: round;
+  }
+
   /* Thumb Stick Circular Cap */
   .hw-key.stick-cap {
     padding: 4px;
@@ -1028,6 +1106,18 @@
                   <stop offset="78%" stop-color="#0c0f15"/>
                   <stop offset="100%" stop-color="#222734"/>
                 </radialGradient>
+                <linearGradient id="keyGradDef" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#2d3446"/>
+                  <stop offset="100%" stop-color="#1d222f"/>
+                </linearGradient>
+                <linearGradient id="keyGradHov" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#384157"/>
+                  <stop offset="100%" stop-color="#242b3b"/>
+                </linearGradient>
+                <linearGradient id="keyGradSel" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#1e3f5c"/>
+                  <stop offset="100%" stop-color="#132a40"/>
+                </linearGradient>
                 <filter id="softShadow" x="-10%" y="-10%" width="120%" height="120%">
                   <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity="0.55"/>
                 </filter>
@@ -1063,10 +1153,11 @@
               <!-- Subtle Silver Bezel Divider under M-Keys -->
               <path fill="none" stroke="url(#silverTrim)" stroke-width="1.4" d="M 52 169 L 472 169"/>
 
-              <!-- Recessed Matte Keybed Well with Live RGB Underglow -->
-              <path fill="#0d1016" stroke="rgba(255,255,255,0.07)" stroke-width="1.2"
-                d="M 50 174 L 470 174 C 478 174, 482 180, 482 188 L 482 320 C 482 328, 476 334, 466 338 L 424 352 L 424 406 C 424 416, 416 422, 404 422 L 166 422 C 154 422, 144 414, 134 398 L 52 330 C 44 322, 42 314, 42 302 L 42 188 C 42 180, 44 174, 50 174 Z"/>
-              <rect x="44" y="176" width="436" height="244" rx="18" fill="url(#keybedGlow)"/>
+              <!-- Recessed Matte Keybed Well (symmetric V-taper matching real G13 G8/G15/G20 & G14/G19/G22!) -->
+              <path fill="#0d1016" stroke="rgba(255,255,255,0.08)" stroke-width="1.2"
+                d="M 50 174 L 470 174 C 478 174, 482 180, 482 188 L 482 284 C 482 292, 479 300, 474 308 L 404 406 C 398 415, 390 418, 378 418 L 142 418 C 130 418, 122 415, 116 406 L 46 308 C 41 300, 38 292, 38 284 L 38 188 C 38 180, 42 174, 50 174 Z"/>
+              <path fill="url(#keybedGlow)"
+                d="M 50 176 L 470 176 L 478 286 L 402 414 L 118 414 L 42 286 Z"/>
 
               <!-- Iconic Recessed Palm-Rest Contour -->
               <path fill="url(#palmGrad)" stroke="rgba(255,255,255,0.07)" stroke-width="1.2"
@@ -1493,24 +1584,24 @@ const G13_LAYOUT = [
   { id:"G5", x:294, y:180, w:52, h:46, role:"主键盘区 · 第 1 排" },
   { id:"G6", x:354, y:183, w:52, h:46, role:"主键盘区 · 第 1 排" },
   { id:"G7", x:414, y:186, w:52, h:46, role:"主键盘区 · 第 1 排" },
-  // Row 2: G8..G14
-  { id:"G8",  x:54,  y:242, w:52, h:46, role:"主键盘区 · 第 2 排" },
+  // Row 2: G8..G14 (symmetric beveled outer keys G8 & G14)
+  { id:"G8",  x:54,  y:242, w:52, h:46, role:"主键盘区 · 第 2 排左斜键", poly:"0,0 100,0 100,100 22,100", slope:"left" },
   { id:"G9",  x:114, y:239, w:52, h:46, role:"主键盘区 · 第 2 排" },
   { id:"G10", x:174, y:236, w:52, h:46, role:"凹槽定位键 (A)", home:true },
   { id:"G11", x:234, y:236, w:52, h:46, role:"凹槽定位键 (S)", home:true },
   { id:"G12", x:294, y:236, w:52, h:46, role:"凹槽定位键 (D)", home:true },
   { id:"G13", x:354, y:239, w:52, h:46, role:"主键盘区 · 第 2 排" },
-  { id:"G14", x:414, y:242, w:52, h:46, role:"主键盘区 · 第 2 排" },
-  // Row 3: G15..G19 (5 centered keys)
-  { id:"G15", x:114, y:295, w:52, h:46, role:"主键盘区 · 第 3 排" },
+  { id:"G14", x:414, y:242, w:52, h:46, role:"主键盘区 · 第 2 排右斜键", poly:"0,0 100,0 78,100 0,100", slope:"right" },
+  // Row 3: G15..G19 (symmetric 5 keys with trapezoidal G15 & G19!)
+  { id:"G15", x:82,  y:295, w:84, h:46, role:"主键盘区 · 第 3 排梯形左翼键", poly:"0,0 100,0 100,100 32,100", slope:"left" },
   { id:"G16", x:174, y:295, w:52, h:46, role:"主键盘区 · 第 3 排" },
   { id:"G17", x:234, y:295, w:52, h:46, role:"主键盘区 · 第 3 排" },
   { id:"G18", x:294, y:295, w:52, h:46, role:"主键盘区 · 第 3 排" },
-  { id:"G19", x:354, y:295, w:52, h:46, role:"主键盘区 · 第 3 排" },
-  // Row 4: G20, G21, wide G22 (Space thumb key)
-  { id:"G20", x:174, y:354, w:52, h:46, role:"主键盘区 · 底部排" },
-  { id:"G21", x:234, y:354, w:52, h:46, role:"主键盘区 · 底部排" },
-  { id:"G22", x:294, y:354, w:112, h:46, role:"加宽空格拇指键" },
+  { id:"G19", x:354, y:295, w:84, h:46, role:"主键盘区 · 第 3 排梯形右翼键", poly:"0,0 100,0 68,100 0,100", slope:"right" },
+  // Row 4: G20, G21, G22 (100% symmetric trapezoidal G20 & G22 flanking centered G21!)
+  { id:"G20", x:122, y:354, w:104, h:46, role:"底部排 · 对称梯形左翼键", poly:"0,0 100,0 100,100 30,100", slope:"left" },
+  { id:"G21", x:234, y:354, w:52,  h:46, role:"底部排 · 中央键" },
+  { id:"G22", x:294, y:354, w:104, h:46, role:"底部排 · 对称梯形右翼键", poly:"0,0 100,0 70,100 0,100", slope:"right" },
   // Right-side Ergonomic Thumb Pod
   { id:"ThumbLeft",  x:482, y:352, w:36, h:76, role:"拇指模块 · 左侧键" },
   { id:"StickClick", x:529, y:359, w:66, h:66, role:"模拟摇杆 · 下压键", stick:true },
@@ -1721,6 +1812,8 @@ function renderEditor() {
     el.className = "hw-key"
       + (item.home ? " home-key" : "")
       + (item.stick ? " stick-cap" : "")
+      + (item.poly ? " poly-key" : "")
+      + (item.slope === "left" ? " poly-left" : item.slope === "right" ? " poly-right" : "")
       + (item.id === selectedKey ? " selected" : "")
       + (!act ? " unbound" : "");
     el.style.left = (item.x / 640 * 100) + "%";
@@ -1728,16 +1821,80 @@ function renderEditor() {
     el.style.width = (item.w / 640 * 100) + "%";
     el.style.height = (item.h / 560 * 100) + "%";
 
+    let polySvg = "";
+    if (item.poly) {
+      const w = item.w, h = item.h;
+      // Inset by 0.5px inside box-sizing border-box so stroke aligns identically with CSS 1px borders
+      const pts = item.poly.split(" ").map(pt => {
+        const [px, py] = pt.split(",").map(Number);
+        const x = 0.5 + (px / 100) * (w - 1);
+        const y = 0.5 + (py / 100) * (h - 1.5);
+        return [x, y];
+      });
+      const geom = buildKeycapBevelPaths(pts, 6);
+      polySvg = `<svg class="poly-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+        <path class="poly-face" d="${geom.full}"/>
+        <path class="poly-top-hi" d="${geom.topHi}"/>
+        <path class="poly-rim-top" d="${geom.rimTop}"/>
+        <path class="poly-rim-bot" d="${geom.rimBot}"/>
+        <path class="poly-rim-sel" d="${geom.full}"/>
+      </svg>`;
+    }
+
     const shortId = item.id === "ThumbLeft" ? "T-L" : item.id === "ThumbDown" ? "T-D" : item.id === "StickClick" ? "STICK" : item.id;
     const displayAct = act || (item.stick ? (JOY_MODE_NAMES[p.joystick_mode || "wasd"] || "摇杆").slice(0, 6) : "—");
     const showLbl = lbl && lbl.toUpperCase() !== displayAct.toUpperCase();
-    el.innerHTML = `<span class="kid">${shortId}</span><span class="kact">${escHtml(displayAct)}</span>${showLbl ? `<span class="klbl">${escHtml(lbl)}</span>` : ""}`;
+    el.innerHTML = `${polySvg}<span class="kid">${shortId}</span><span class="kact">${escHtml(displayAct)}</span>${showLbl ? `<span class="klbl">${escHtml(lbl)}</span>` : ""}`;
     el.title = `${item.id} (${item.role})：${act || "未绑定"}`;
     el.onclick = () => { selectedKey = item.id; renderEditor(); };
     ov.appendChild(el);
   });
 
   selectKey(selectedKey);
+}
+
+// Splits a 4-vertex rounded keycap [TL, TR, BR, BL] into identical CSS-style border segments:
+// - rimTop: starts after BL corner -> UP left edge -> TL corner -> TOP edge -> TR corner -> DOWN right edge -> stops before BR corner
+// - rimBot: wraps BR corner -> BOTTOM edge -> wraps BL corner (dark 2px lip, zero white bleed at bottom corners!)
+function buildKeycapBevelPaths(pts, radius) {
+  const corners = [];
+  for (let i = 0; i < 4; i++) {
+    const prev = pts[(i + 3) % 4];
+    const curr = pts[i];
+    const next = pts[(i + 1) % 4];
+    const v1x = prev[0] - curr[0], v1y = prev[1] - curr[1];
+    const v2x = next[0] - curr[0], v2y = next[1] - curr[1];
+    const l1 = Math.hypot(v1x, v1y) || 1;
+    const l2 = Math.hypot(v2x, v2y) || 1;
+    const r = Math.min(radius, l1 / 3, l2 / 3);
+    corners.push({
+      s: [curr[0] + (v1x / l1) * r, curr[1] + (v1y / l1) * r],
+      c: curr,
+      e: [curr[0] + (v2x / l2) * r, curr[1] + (v2y / l2) * r],
+    });
+  }
+  const f = p => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`;
+  const [tl, tr, br, bl] = corners;
+
+  const full =
+    `M ${f(tl.s)} Q ${f(tl.c)} ${f(tl.e)} ` +
+    `L ${f(tr.s)} Q ${f(tr.c)} ${f(tr.e)} ` +
+    `L ${f(br.s)} Q ${f(br.c)} ${f(br.e)} ` +
+    `L ${f(bl.s)} Q ${f(bl.c)} ${f(bl.e)} Z`;
+
+  // White 1px rim ONLY on Left + Top + Right (stops cleanly at bottom corner tangent points!)
+  const rimTop =
+    `M ${f(bl.e)} L ${f(tl.s)} Q ${f(tl.c)} ${f(tl.e)} ` +
+    `L ${f(tr.s)} Q ${f(tr.c)} ${f(tr.e)} L ${f(br.s)}`;
+
+  // Dark 2px bottom lip wrapping cleanly from BR corner across bottom to BL corner
+  const rimBot =
+    `M ${f(br.s)} Q ${f(br.c)} ${f(br.e)} L ${f(bl.s)} Q ${f(bl.c)} ${f(bl.e)}`;
+
+  // Subtle 1px top inner specular highlight right under top border
+  const topHi = `M ${(tl.e[0]).toFixed(2)} ${(tl.e[1] + 1.0).toFixed(2)} L ${(tr.s[0]).toFixed(2)} ${(tr.s[1] + 1.0).toFixed(2)}`;
+
+  return { full, rimTop, rimBot, topHi };
 }
 
 function escHtml(s) {

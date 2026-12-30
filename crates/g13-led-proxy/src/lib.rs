@@ -1,12 +1,14 @@
-//! Drop-in `LogitechLedEnginesWrapper.dll` proxy for Civilization VI (and other Logitech LED SDK games).
+//! Zero-latency `LogitechLed.dll` transparent dual-forward proxy for Civilization VI
+//! and all Logitech LED SDK games.
 //!
-//! How it works:
-//! 1. Rename Civ VI's original `LogitechLedEnginesWrapper.dll` -> `LogitechLedEnginesWrapper.orig.dll`
-//!    and place this compiled DLL in the same folder.
-//! 2. Every lighting call (`LogiLedSetLighting`, `LogiLedFlashLighting`, `LogiLedPulseLighting`, etc.)
-//!    is forwarded BOTH to the original DLL (keeping Logitech G710 / LGS lighting 100% intact)
-//!    AND via a 6-byte non-blocking UDP datagram to `127.0.0.1:19131` so `g13-daemon` syncs G13 RGB
-//!    with <0.05ms latency and zero risk of stuttering the game.
+//! Architecture (100% open-source, zero proprietary binaries bundled):
+//! - Loaded via `HKLM\SOFTWARE\Classes\CLSID\{a6519e67-7632-4375-afdf-caa889744403}\ServerBinary`
+//!   (or drop-in replacement with `LogitechLed.orig.dll` backup).
+//! - Forwards EVERY `LogiLed*` call verbatim to the original Logitech Gaming Software DLL
+//!   (`LogitechLed.orig.dll` or `C:\Program Files\Logitech Gaming Software\SDK\LED\x64\LogitechLed.dll`)
+//!   so all other Logitech RGB mice/keyboards/headsets keep 100% native effects.
+//! - Simultaneously mirrors lighting color via a 6-byte non-blocking UDP datagram to
+//!   `127.0.0.1:19131` (<0.05ms latency, zero game stutter) so `g13-daemon` syncs G13 RGB live.
 
 #![allow(non_snake_case)]
 
@@ -15,7 +17,10 @@ use std::net::UdpSocket;
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+use windows_sys::Win32::System::LibraryLoader::{
+    GetModuleHandleExA, GetProcAddress, LoadLibraryA, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+};
 
 const UDP_TARGET: &str = "127.0.0.1:19131";
 const MAGIC_RGB: u8 = 0xC6;
@@ -28,15 +33,48 @@ unsafe impl Sync for OrigModule {}
 static ORIG_DLL: OnceLock<Option<OrigModule>> = OnceLock::new();
 static UDP_SOCK: OnceLock<Option<UdpSocket>> = OnceLock::new();
 
+fn own_module_handle() -> HMODULE {
+    let mut self_mod: HMODULE = std::ptr::null_mut();
+    unsafe {
+        GetModuleHandleExA(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            own_module_handle as *const u8,
+            &mut self_mod,
+        );
+    }
+    self_mod
+}
+
+fn try_load_other(path_nul: &[u8], self_mod: HMODULE) -> Option<HMODULE> {
+    let h = unsafe { LoadLibraryA(path_nul.as_ptr()) };
+    if h.is_null() {
+        return None;
+    }
+    if h == self_mod {
+        // Guard against infinite recursion if proxy was placed at the same path
+        unsafe { FreeLibrary(h) };
+        return None;
+    }
+    Some(h)
+}
+
 fn orig_handle() -> Option<HMODULE> {
     ORIG_DLL
         .get_or_init(|| {
-            let h = unsafe { LoadLibraryA(b"LogitechLedEnginesWrapper.orig.dll\0".as_ptr()) };
-            if h.is_null() {
-                None
-            } else {
-                Some(OrigModule(h))
+            let self_mod = own_module_handle();
+            // 1. Prefer explicit backup name `LogitechLed.orig.dll` (or legacy wrapper orig)
+            // 2. Otherwise load untouched official LGS SDK DLL directly (zero file modification!)
+            let candidates: [&[u8]; 3] = [
+                b"LogitechLed.orig.dll\0",
+                b"C:\\Program Files\\Logitech Gaming Software\\SDK\\LED\\x64\\LogitechLed.dll\0",
+                b"LogitechLedEnginesWrapper.orig.dll\0",
+            ];
+            for path in candidates {
+                if let Some(h) = try_load_other(path, self_mod) {
+                    return Some(OrigModule(h));
+                }
             }
+            None
         })
         .as_ref()
         .map(|m| m.0)
@@ -89,19 +127,57 @@ pub extern "C" fn LogiLedInit() -> bool {
 
 #[no_mangle]
 pub extern "C" fn LogiLedInitWithName(name: *const i8) -> bool {
-    forward_fn!("LogiLedInitWithName", unsafe extern "C" fn(*const i8) -> bool, name);
+    forward_fn!(
+        "LogiLedInitWithName",
+        unsafe extern "C" fn(*const i8) -> bool,
+        name
+    );
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn LogiLedGetSdkVersion(
+    major: *mut c_int,
+    minor: *mut c_int,
+    build: *mut c_int,
+) -> bool {
+    forward_fn!(
+        "LogiLedGetSdkVersion",
+        unsafe extern "C" fn(*mut c_int, *mut c_int, *mut c_int) -> bool,
+        major,
+        minor,
+        build
+    );
+    unsafe {
+        if !major.is_null() {
+            *major = 9;
+        }
+        if !minor.is_null() {
+            *minor = 0;
+        }
+        if !build.is_null() {
+            *build = 0;
+        }
+    }
     true
 }
 
 #[no_mangle]
 pub extern "C" fn LogiLedSetTargetDevice(target_device: c_int) -> bool {
-    forward_fn!("LogiLedSetTargetDevice", unsafe extern "C" fn(c_int) -> bool, target_device);
+    forward_fn!(
+        "LogiLedSetTargetDevice",
+        unsafe extern "C" fn(c_int) -> bool,
+        target_device
+    );
     true
 }
 
 #[no_mangle]
 pub extern "C" fn LogiLedSaveCurrentLighting() -> bool {
-    forward_fn!("LogiLedSaveCurrentLighting", unsafe extern "C" fn() -> bool,);
+    forward_fn!(
+        "LogiLedSaveCurrentLighting",
+        unsafe extern "C" fn() -> bool,
+    );
     true
 }
 
@@ -125,6 +201,120 @@ pub extern "C" fn LogiLedSetLighting(
         red_percentage,
         green_percentage,
         blue_percentage
+    );
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn LogiLedSetLightingForTargetZone(
+    device_type: c_int,
+    zone: c_int,
+    red_percentage: c_int,
+    green_percentage: c_int,
+    blue_percentage: c_int,
+) -> bool {
+    send_g13_rgb(red_percentage, green_percentage, blue_percentage, 30);
+    forward_fn!(
+        "LogiLedSetLightingForTargetZone",
+        unsafe extern "C" fn(c_int, c_int, c_int, c_int, c_int) -> bool,
+        device_type,
+        zone,
+        red_percentage,
+        green_percentage,
+        blue_percentage
+    );
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn LogiLedSetLightingFromBitmap(bitmap: *const u8) -> bool {
+    forward_fn!(
+        "LogiLedSetLightingFromBitmap",
+        unsafe extern "C" fn(*const u8) -> bool,
+        bitmap
+    );
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn LogiLedSetLightingForKeyWithScanCode(
+    key_code: c_int,
+    red_percentage: c_int,
+    green_percentage: c_int,
+    blue_percentage: c_int,
+) -> bool {
+    forward_fn!(
+        "LogiLedSetLightingForKeyWithScanCode",
+        unsafe extern "C" fn(c_int, c_int, c_int, c_int) -> bool,
+        key_code,
+        red_percentage,
+        green_percentage,
+        blue_percentage
+    );
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn LogiLedSetLightingForKeyWithHidCode(
+    key_code: c_int,
+    red_percentage: c_int,
+    green_percentage: c_int,
+    blue_percentage: c_int,
+) -> bool {
+    forward_fn!(
+        "LogiLedSetLightingForKeyWithHidCode",
+        unsafe extern "C" fn(c_int, c_int, c_int, c_int) -> bool,
+        key_code,
+        red_percentage,
+        green_percentage,
+        blue_percentage
+    );
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn LogiLedSetLightingForKeyWithKeyName(
+    key_name: c_int,
+    red_percentage: c_int,
+    green_percentage: c_int,
+    blue_percentage: c_int,
+) -> bool {
+    forward_fn!(
+        "LogiLedSetLightingForKeyWithKeyName",
+        unsafe extern "C" fn(c_int, c_int, c_int, c_int) -> bool,
+        key_name,
+        red_percentage,
+        green_percentage,
+        blue_percentage
+    );
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn LogiLedSetLightingForKeyWithQuartzCode(
+    key_code: c_int,
+    red_percentage: c_int,
+    green_percentage: c_int,
+    blue_percentage: c_int,
+) -> bool {
+    forward_fn!(
+        "LogiLedSetLightingForKeyWithQuartzCode",
+        unsafe extern "C" fn(c_int, c_int, c_int, c_int) -> bool,
+        key_code,
+        red_percentage,
+        green_percentage,
+        blue_percentage
+    );
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn LogiLedExcludeKeysFromBitmap(key_list: *const c_int, list_count: c_int) -> bool {
+    forward_fn!(
+        "LogiLedExcludeKeysFromBitmap",
+        unsafe extern "C" fn(*const c_int, c_int) -> bool,
+        key_list,
+        list_count
     );
     true
 }

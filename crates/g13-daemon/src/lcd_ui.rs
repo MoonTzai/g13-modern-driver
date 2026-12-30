@@ -95,6 +95,7 @@ pub struct RenderContext<'a> {
     pub lyrics_mode: &'a str,
     pub hud_layout: &'a str,
     pub hud_lower_deck: bool,
+    pub ui_lang: &'a str,
     pub sys: &'a SysMetrics,
     pub weather: &'a WeatherSnapshot,
     pub almanac_cfg: &'a AlmanacConfig,
@@ -323,8 +324,9 @@ fn render_keymap_hud(
     ];
     let rows = if ctx.hud_lower_deck { &lower_rows } else { &upper_rows };
 
+    let is_en = ctx.ui_lang.eq_ignore_ascii_case("en");
     let resolve_label = |gkey: G13Key| -> &str {
-        layer_cfg
+        let raw = layer_cfg
             .and_then(|l| {
                 l.labels
                     .get(gkey.name())
@@ -336,7 +338,8 @@ fn render_keymap_hud(
                 G13Key::ThumbDown => "T-D",
                 G13Key::StickClick => "STK",
                 _ => gkey.name(),
-            })
+            });
+        translate_hud_label(raw, is_en)
     };
 
     if ctx.hud_layout.eq_ignore_ascii_case("compact") {
@@ -1412,6 +1415,53 @@ fn render_snake_page(lcd: &mut LcdBuffer, ctx: &RenderContext<'_>) {
             .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
             .draw(lcd);
         let _ = Text::new(msg, Point::new(bx + 4, 28), style).draw(lcd);
+    }
+}
+
+fn translate_hud_label(lbl: &str, is_en: bool) -> &str {
+    if !is_en {
+        return lbl;
+    }
+    match lbl {
+        "剪贴" => "CLP",
+        "查找" => "FND",
+        "保存" => "SAV",
+        "截图" => "SNP",
+        "语音" => "VOC",
+        "桌面" => "DSK",
+        "全选" => "ALL",
+        "复制" => "CPY",
+        "粘贴" => "PST",
+        "撤销" => "UND",
+        "重做" => "RDO",
+        "纯粘" => "TXT",
+        "退格" => "BS",
+        "刷新" => "REF",
+        "新页" => "NEW",
+        "恢复" => "REO",
+        "左页" => "PRV",
+        "右页" => "NXT",
+        "缩小" => "Z-",
+        "放大" => "Z+",
+        "后退" => "BCK",
+        "回顶" => "TOP",
+        "前进" => "FWD",
+        "最小" => "MIN",
+        "左屏" => "SNL",
+        "最大" => "MAX",
+        "右屏" => "SNR",
+        "关页" => "CLS",
+        "锁屏" => "LCK",
+        "音-" => "V-",
+        "静音" => "MUT",
+        "音+" => "V+",
+        "上曲" => "PRV",
+        "播放" => "PLY",
+        "下曲" => "NXT",
+        "任务" => "TSK",
+        "文件" => "FIL",
+        "设置" => "SET",
+        other => other,
     }
 }
 

@@ -1813,6 +1813,10 @@ function toggleLang() {
   curLang = curLang === "en" ? "zh" : "en";
   localStorage.setItem("g13_lang", curLang);
   applyStaticI18n();
+  if (appConfig) {
+    appConfig.ui_lang = curLang;
+    saveConfig();
+  }
   pollLive();
 }
 
@@ -1861,6 +1865,11 @@ async function loadAll() {
   document.getElementById("rememberPageChk").checked = !!appConfig.remember_last_page;
   document.getElementById("hudLayoutSel").value = appConfig.hud_layout || "boxed";
   document.getElementById("lyricsModeSel").value = appConfig.lyrics_mode || "current_next";
+  if (appConfig.ui_lang && appConfig.ui_lang !== curLang) {
+    curLang = appConfig.ui_lang === "en" ? "en" : "zh";
+    localStorage.setItem("g13_lang", curLang);
+    applyStaticI18n();
+  }
   document.getElementById("vigemEnableChk").checked = appConfig.enable_virtual_gamepad !== false;
 
   const defTimer = appConfig.timer_default_secs ?? 300;

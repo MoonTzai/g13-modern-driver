@@ -187,6 +187,9 @@ pub struct AppConfig {
     /// or "compact" (full-width shared-border 22px grid fitting 2 CJK chars unclipped).
     #[serde(default = "default_hud_layout")]
     pub hud_layout: String,
+    /// UI & LCD display language: "zh" (default) or "en".
+    #[serde(default = "default_ui_lang")]
+    pub ui_lang: String,
     #[serde(default)]
     pub screen_protection: ScreenProtectionConfig,
     #[serde(default)]
@@ -221,6 +224,10 @@ fn default_lyrics_mode() -> String {
 
 fn default_hud_layout() -> String {
     "boxed".into()
+}
+
+fn default_ui_lang() -> String {
+    "zh".into()
 }
 
 impl AppConfig {
@@ -527,6 +534,7 @@ pub fn default_config() -> AppConfig {
         timer_default_secs: default_timer_secs(),
         lyrics_mode: default_lyrics_mode(),
         hud_layout: default_hud_layout(),
+        ui_lang: default_ui_lang(),
         screen_protection: ScreenProtectionConfig::default(),
         rgb_calibration: RgbCalibrationConfig::default(),
         almanac: AlmanacConfig::default(),

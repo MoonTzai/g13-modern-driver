@@ -991,9 +991,10 @@
     </div>
   </div>
   <div class="topbar-actions">
+    <button class="subtle" id="langToggleBtn" onclick="toggleLang()" title="Switch language / 切换语言">EN</button>
     <button class="primary" onclick="saveConfig()">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-      保存并热重载
+      <span id="saveBtnLabel">保存并热重载</span>
     </button>
   </div>
 </header>
@@ -1609,16 +1610,16 @@ const G13_LAYOUT = [
 ];
 
 const LCD_PAGES = [
-  { idx:0, name:"键位 HUD" },
-  { idx:1, name:"音乐歌词" },
-  { idx:2, name:"万年历" },
-  { idx:3, name:"系统监控" },
-  { idx:4, name:"自选行情" },
-  { idx:5, name:"倒计时" },
-  { idx:6, name:"打字猫" },
-  { idx:7, name:"剪贴板" },
-  { idx:8, name:"摇杆遥测" },
-  { idx:9, name:"AI 接口" },
+  { idx:0, name:"键位 HUD", en:"Keymap HUD" },
+  { idx:1, name:"音乐歌词", en:"Lyrics" },
+  { idx:2, name:"万年历", en:"Almanac" },
+  { idx:3, name:"系统监控", en:"Sys Mon" },
+  { idx:4, name:"自选行情", en:"Market" },
+  { idx:5, name:"倒计时", en:"Timer" },
+  { idx:6, name:"打字猫", en:"Bongo Cat" },
+  { idx:7, name:"剪贴板", en:"Clipboard" },
+  { idx:8, name:"摇杆遥测", en:"Telemetry" },
+  { idx:9, name:"AI 接口", en:"AI API" },
 ];
 
 const JOY_MODE_NAMES = {
@@ -1628,6 +1629,157 @@ const JOY_MODE_NAMES = {
   shuttle: "Adobe 穿梭轮",
   disabled: "已禁用",
 };
+
+const JOY_MODE_NAMES_EN = {
+  wasd: "8-Way WASD",
+  xinput_r: "XInput Right Stick",
+  xinput: "XInput Left Stick",
+  shuttle: "Adobe Shuttle",
+  disabled: "Disabled",
+};
+
+let curLang = localStorage.getItem("g13_lang") === "en" ? "en" : "zh";
+function t(zh, en) { return curLang === "en" ? en : zh; }
+
+const I18N_PAIRS = [
+  ["保存并热重载", "Save & Reload"],
+  ["键位映射", "Keymap"],
+  ["G13 图示", "G13 View"],
+  ["LCD 小组件", "LCD Widgets"],
+  ["灯效与护屏", "Lighting & Care"],
+  ["系统与偏好", "Preferences"],
+  ["实时 LCD 镜像（2× 像素点对点）", "Live LCD Mirror (2× Pixel-Perfect)"],
+  ["点击切换预览 · 右侧开关控制键盘显示", "Click to preview · Toggle skips on G13"],
+  ["死区", "Deadzone"],
+  ["1:1 竞技锁", "1:1 Lock"],
+  ["摇杆：8向 WASD", "Stick: 8-Way WASD"],
+  ["摇杆：XInput 右摇杆 (光遇默认)", "Stick: XInput Right (Sky default)"],
+  ["摇杆：XInput 左摇杆", "Stick: XInput Left"],
+  ["摇杆：Adobe 穿梭轮", "Stick: Adobe Shuttle"],
+  ["摇杆：禁用", "Stick: Disabled"],
+  ["点击图示任意按键或 M1–M3 直接编辑 · 右上蓝点为 WASD 凹槽定位键", "Click any key or M1–M3 to edit · Blue dot marks WASD home keys"],
+  ["按键动作（支持 Esc、Ctrl+Z、LayerHold:1）", "Key action (e.g. Esc, Ctrl+Z, LayerHold:1)"],
+  ["LCD 屏幕短标签（支持中文 12px 点阵）", "LCD short label (supports 12px CJK)"],
+  ["应用到该按键并保存", "Apply & Save Key"],
+  ["常用特殊键快捷填入", "Quick Special Keys"],
+  ["清空当前按键绑定", "Clear Key Binding"],
+  ["倒计时定时器", "Countdown Timer"],
+  ["重置 (L3)", "Reset (L3)"],
+  ["+1 分钟 (L4)", "+1 Min (L4)"],
+  ["1 分", "1m"], ["3 分", "3m"], ["5 分 (默认)", "5m (def)"], ["10 分", "10m"], ["25 分", "25m"],
+  ["分", "min"], ["秒", "sec"],
+  ["设为默认时长", "Set Default"],
+  ["万年历 & 当地天气", "Almanac & Weather"],
+  ["当地日期与习俗历", "Local Date & Calendar"],
+  ["实时天气", "Live Weather"],
+  ["自动获取位置", "Auto Locate"],
+  ["刷新天气", "Refresh"],
+  ["搜索", "Search"],
+  ["历法：按地区自动适配", "Calendar: Auto by Region"],
+  ["中国农历 + 节气干支", "Chinese Lunar + Solar Terms"],
+  ["日本和历 (令和) + 六曜", "Japanese Wareki + Rokuyo"],
+  ["伊斯兰历 (希吉来历)", "Islamic Hijri"],
+  ["泰国佛历", "Thai Buddhist"],
+  ["公历 + ISO 周数", "Gregorian + ISO Week"],
+  ["自选行情滚动条", "Market Ticker"],
+  ["刷新", "Refresh"],
+  ["添加", "Add"],
+  ["媒体、硬件监控与日常小工具", "Media, Hardware & Tools"],
+  ["CPU 占用与温度", "CPU Load & Temp"],
+  ["显卡 GPU & 风扇转速", "GPU & Fan Speed"],
+  ["内存 & 实时网速", "RAM & Live Network"],
+  ["打字猫今日敲键", "Bongo Cat Today"],
+  ["正在播放（SMTC + 智能双行同步歌词）", "Now Playing (SMTC + 2-Line Synced Lyrics)"],
+  ["上一曲", "Prev"], ["播放/暂停", "Play/Pause"], ["下一曲", "Next"],
+  ["剪贴板最近预览", "Recent Clipboard"],
+  ["复制任意文本即可在 LCD 剪贴板页实时预览", "Copy any text to preview on the G13 Clipboard page"],
+  ["RGB 背光主题 & 色彩校准", "RGB Theme & Color Calibration"],
+  ["恢复推荐校准", "Reset Calibration"],
+  ["应用为当前配置主题色", "Apply to Active Profile"],
+  ["快速硬件纯色测试（临时预览 8 秒）", "Quick hardware solid-color test (8s preview)"],
+  ["红增益 R", "Red Gain"], ["绿增益 G", "Green Gain"], ["蓝增益 B", "Blue Gain"], ["总亮度", "Brightness"],
+  ["硬件通道顺序", "Channel Order"],
+  ["RGB (默认)", "RGB (default)"],
+  ["LCD 四阶段防烧屏护屏", "4-Stage LCD Anti-Burn-In"],
+  ["启用自动护屏", "Enable Screen Protection"],
+  ["防止 160×43 单色段码屏长期显示静态边框产生残影", "Prevents static-pixel ghosting on the 160×43 mono LCD"],
+  ["阶段 1 · 漂移时钟屏保（秒）", "Stage 1 · Drifting Clock Screensaver (s)"],
+  ["无操作达到该时长后，切换为全屏漂移时间/天气/歌名", "Switches to drifting date/time/weather/song after idle"],
+  ["阶段 2 · 背光降亮至 20%（秒）", "Stage 2 · Dim Backlight to 20% (s)"],
+  ["继续闲置自动降低 LED 功耗与液晶老化速率（0 = 禁用）", "Reduces LED power & LCD aging when idle (0 = disable)"],
+  ["阶段 3 · 全清屏休眠（秒）", "Stage 3 · Blank Screen Sleep (s)"],
+  ["清除全部像素并关闭背光，任意按键或摇杆即刻唤醒", "Clears all pixels & turns LED off; any key wakes"],
+  ["阶段 4 · 周期反色洗屏（分钟）", "Stage 4 · Periodic Pixel Wash (min)"],
+  ["持续亮屏时定期反白 0.9 秒消除直流偏置（0 = 禁用）", "Briefly inverts LCD for 0.9s to clear DC bias (0 = disable)"],
+  ["启动与驱动行为", "Startup & Driver"],
+  ["开机默认首页", "Default Home Page"],
+  ["未开启“记忆上次页面”时，每次启动默认显示的 LCD 页面", "LCD page shown on startup when remember-last is off"],
+  ["记忆上次结束页面", "Remember Last Page"],
+  ["开启后下次开机自动恢复关机前最后停留的 LCD 页面", "Restore the exact LCD page active before shutdown"],
+  ["虚拟 Xbox 360 手柄 (ViGEmBus)", "Virtual Xbox 360 Pad (ViGEmBus)"],
+  ["用于《光·遇》等游戏的真模拟摇杆；关闭后完全不挂载虚拟手柄", "Analog stick for Sky CotL etc.; disable to never mount"],
+  ["Windows 11 开机自启（高权限）", "Launch at Windows Startup (Admin)"],
+  ["通过计划任务静默自启，自动替换 target_next 新版本", "Runs elevated via Task Scheduler; auto-swaps target_next"],
+  ["G13 硬件按键导航速查", "G13 Hardware Navigation"],
+  ["实体键", "Key"], ["常规页面", "Standard Pages"], ["音乐 / 倒计时 / 天气行情", "Music / Timer / Weather & Market"],
+  ["切换上一页 / 下一页", "Prev / Next page"], ["同左（10 页循环）", "Same (skips disabled pages)"],
+  ["场景主动作", "Contextual action"],
+  ["音乐播放暂停 · 倒计时启停 · 刷新天气/行情", "Play/Pause · Start/Pause · Refresh"],
+  ["循环切换摇杆模式", "Cycle stick mode"],
+  ["音乐上一曲 · 倒计时重置", "Prev track · Reset timer"],
+  ["重校准摇杆中心点", "Recalibrate stick center"],
+  ["音乐下一曲 · 倒计时 +1 分 · 刷新天气/行情", "Next track · +1m · Refresh"],
+  ["切换配置档第 1–3 层", "Switch layers 1–3"],
+  ["实时联动硬件橙灯与 LCD HUD", "Syncs hardware LEDs & LCD HUD"],
+  ["开关 LCD 与按键背光", "Toggle backlight"],
+  ["倒计时到时仍会强制闪灯提醒", "Timer alert still flashes RGB"],
+  ["万年历", "Almanac"], ["键位 HUD", "Keymap HUD"], ["音乐歌词", "Lyrics"], ["系统监控", "Sys Mon"],
+  ["自选行情", "Market"], ["倒计时", "Timer"], ["打字猫", "Bongo Cat"], ["剪贴板", "Clipboard"],
+  ["摇杆遥测", "Telemetry"], ["AI 接口", "AI API"],
+];
+
+function applyStaticI18n() {
+  const btn = document.getElementById("langToggleBtn");
+  if (btn) btn.textContent = curLang === "en" ? "中文" : "EN";
+  document.documentElement.lang = curLang === "en" ? "en" : "zh-CN";
+  const map = new Map(I18N_PAIRS.map(([zh, en]) => curLang === "en" ? [zh, en] : [en, zh]));
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    const raw = node.nodeValue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (map.has(trimmed)) {
+      node.nodeValue = raw.replace(trimmed, map.get(trimmed));
+    }
+  }
+  const ph = {
+    keyActionInp: ["如 Esc / W / Ctrl+Shift+S", "e.g. Esc / W / Ctrl+Shift+S"],
+    keyLabelInp: ["如 退出 / 撤销 / 大招", "e.g. ESC / UNDO / ULT"],
+    citySearchInp: ["手动搜索城市（如 北京 / 上海 / 东京）", "Search city (e.g. Tokyo / New York / London)"],
+    mktSymInp: ["代码 如 NVDA / 0700.HK / BTC-USD", "Symbol e.g. NVDA / 0700.HK / BTC-USD"],
+    mktLblInp: ["中文简称", "Short Label"],
+  };
+  for (const [id, [zh, en]] of Object.entries(ph)) {
+    const el = document.getElementById(id);
+    if (el) el.placeholder = curLang === "en" ? en : zh;
+  }
+  document.getElementById("lcdStyleBtn").textContent = physicalLcdStyle ? t("实物亮底", "Positive") : t("暗色发光", "Dark");
+  document.getElementById("recordBtnText").textContent = recordingKey
+    ? t("请按下任意按键或组合键（点击取消）", "Press any key or chord (click to cancel)")
+    : t("录制物理按键 / 组合键", "Record Key / Chord");
+  if (appConfig) {
+    renderPageGrid();
+    renderEditor();
+  }
+}
+
+function toggleLang() {
+  curLang = curLang === "en" ? "zh" : "en";
+  localStorage.setItem("g13_lang", curLang);
+  applyStaticI18n();
+  pollLive();
+}
 
 let appConfig = null;
 let curProfileIdx = 0;
@@ -1727,10 +1879,12 @@ function renderEditor() {
   document.getElementById("joyModeSel").value = p.joystick_mode || "wasd";
   document.getElementById("deadzoneInp").value = p.deadzone ?? 20;
   document.getElementById("pureLockChk").checked = !!p.pure_one_to_one;
-  document.getElementById("stageJoyHint").textContent = `摇杆模式：${JOY_MODE_NAMES[p.joystick_mode || "wasd"] || p.joystick_mode}`;
+  document.getElementById("stageJoyHint").textContent = curLang === "en"
+    ? `Stick: ${JOY_MODE_NAMES_EN[p.joystick_mode || "wasd"] || p.joystick_mode}`
+    : `摇杆模式：${JOY_MODE_NAMES[p.joystick_mode || "wasd"] || p.joystick_mode}`;
 
   const sec = document.getElementById("securityBadge");
-  sec.textContent = p.pure_one_to_one ? "1:1 纯净竞技锁" : "标准模式";
+  sec.textContent = p.pure_one_to_one ? t("1:1 纯净竞技锁", "1:1 Safety Lock") : t("标准模式", "Standard");
   sec.className = p.pure_one_to_one ? "chip warn" : "chip";
 
   const hex = "#" + p.rgb.map(v => v.toString(16).padStart(2, "0")).join("");
@@ -2059,7 +2213,7 @@ function renderPageGrid() {
   const grid = document.getElementById("pageGrid");
   if (!grid || !appConfig) return;
   const enabled = new Set(appConfig.enabled_pages || [0,1,2,3,4,5,6,7,8,9]);
-  document.getElementById("enabledPagesCount").textContent = `${enabled.size}/10 启用`;
+  document.getElementById("enabledPagesCount").textContent = curLang === "en" ? `${enabled.size}/10 on` : `${enabled.size}/10 启用`;
   grid.innerHTML = "";
   LCD_PAGES.forEach(pg => {
     const isOn = enabled.has(pg.idx);
@@ -2068,8 +2222,8 @@ function renderPageGrid() {
     row.dataset.page = pg.idx;
     row.onclick = () => setPage(pg.idx);
     row.innerHTML = `
-      <span class="page-row-label"><span class="pidx">${String(pg.idx + 1).padStart(2, "0")}</span>${pg.name}</span>
-      <label class="mini-toggle" title="${isOn ? "点击关闭：L1/L2 翻页时跳过此页" : "点击开启：加入 L1/L2 翻页循环"}" onclick="event.stopPropagation()">
+      <span class="page-row-label"><span class="pidx">${String(pg.idx + 1).padStart(2, "0")}</span>${curLang === "en" ? pg.en : pg.name}</span>
+      <label class="mini-toggle" title="${isOn ? t("点击关闭：L1/L2 翻页时跳过此页", "Disable: skip on L1/L2") : t("点击开启：加入 L1/L2 翻页循环", "Enable: include in L1/L2")}" onclick="event.stopPropagation()">
         <input type="checkbox" ${isOn ? "checked" : ""} onchange="toggleLcdPageEnabled(${pg.idx}, this.checked)" />
         <span></span>
       </label>`;
@@ -2347,7 +2501,7 @@ let physicalLcdStyle = true;
 
 function toggleLcdStyle() {
   physicalLcdStyle = !physicalLcdStyle;
-  document.getElementById("lcdStyleBtn").textContent = physicalLcdStyle ? "实物亮底" : "暗色发光";
+  document.getElementById("lcdStyleBtn").textContent = physicalLcdStyle ? t("实物亮底", "Positive") : t("暗色发光", "Dark");
 }
 
 async function pollLive() {
@@ -2367,24 +2521,24 @@ async function pollLive() {
       }
 
       const mp = document.getElementById("modePill");
-      if (st.transport_mode === "BRG") { mp.innerHTML = `<span class="dot"></span>RP2040 硬件桥接`; mp.className = "chip good"; }
-      else if (st.transport_mode === "USB") { mp.innerHTML = `<span class="dot"></span>WinUSB (LGS 已隔离)`; mp.className = "chip good"; }
-      else { mp.innerHTML = `<span class="dot"></span>原生 HID 直连`; mp.className = "chip accent"; }
+      if (st.transport_mode === "BRG") { mp.innerHTML = `<span class="dot"></span>${t("RP2040 硬件桥接", "RP2040 Bridge")}`; mp.className = "chip good"; }
+      else if (st.transport_mode === "USB") { mp.innerHTML = `<span class="dot"></span>${t("WinUSB (LGS 已隔离)", "WinUSB (LGS Isolated)")}`; mp.className = "chip good"; }
+      else { mp.innerHTML = `<span class="dot"></span>${t("原生 HID 直连", "Native HID")}`; mp.className = "chip accent"; }
 
       const vp = document.getElementById("vigemPill");
-      if (st.vigem_active) { vp.innerHTML = `<span class="dot"></span>XInput 运行中`; vp.className = "chip good"; }
-      else if (st.vigem_installed) { vp.innerHTML = `<span class="dot"></span>XInput 待机`; vp.className = "chip"; }
-      else { vp.innerHTML = `<span class="dot"></span>未装 ViGEmBus`; vp.className = "chip warn"; }
+      if (st.vigem_active) { vp.innerHTML = `<span class="dot"></span>${t("XInput 运行中", "XInput Active")}`; vp.className = "chip good"; }
+      else if (st.vigem_installed) { vp.innerHTML = `<span class="dot"></span>${t("XInput 待机", "XInput Standby")}`; vp.className = "chip"; }
+      else { vp.innerHTML = `<span class="dot"></span>${t("未装 ViGEmBus", "No ViGEmBus")}`; vp.className = "chip warn"; }
 
       const adm = document.getElementById("adminPill");
-      if (st.is_admin) { adm.innerHTML = `<span class="dot"></span>管理员权限`; adm.className = "chip good"; adm.onclick = null; }
-      else { adm.innerHTML = `<span class="dot"></span>普通权限 · 点此提权`; adm.className = "chip warn clickable"; }
+      if (st.is_admin) { adm.innerHTML = `<span class="dot"></span>${t("管理员权限", "Admin")}`; adm.className = "chip good"; adm.onclick = null; }
+      else { adm.innerHTML = `<span class="dot"></span>${t("普通权限 · 点此提权", "Standard · Elevate")}`; adm.className = "chip warn clickable"; }
 
       const spMap = {
-        active: ["正常显示", "chip good", "正常"],
-        screensaver: ["漂移屏保", "chip accent", "屏保"],
-        dimmed: ["20% 低亮", "chip warn", "低亮"],
-        sleeping: ["清屏休眠", "chip warn", "休眠"],
+        active: [t("正常显示", "Active"), "chip good", t("正常", "On")],
+        screensaver: [t("漂移屏保", "Screensaver"), "chip accent", t("屏保", "Idle")],
+        dimmed: [t("20% 低亮", "20% Dim"), "chip warn", t("低亮", "Dim")],
+        sleeping: [t("清屏休眠", "Sleeping"), "chip warn", t("休眠", "Off")],
       };
       const spInfo = spMap[st.screen_state] || spMap.active;
       const spEl = document.getElementById("screenStatePill");
@@ -2456,17 +2610,17 @@ async function pollLive() {
         const tp = document.getElementById("timerStatePill");
         const tb = document.getElementById("timerToggleBtn");
         if (st.timer.state === "running") {
-          tp.innerHTML = `<span class="dot"></span>倒计时中`; tp.className = "chip good";
-          tb.textContent = "暂停 (BD)";
+          tp.innerHTML = `<span class="dot"></span>${t("倒计时中", "Running")}`; tp.className = "chip good";
+          tb.textContent = t("暂停 (BD)", "Pause (BD)");
         } else if (st.timer.state === "paused") {
-          tp.innerHTML = `<span class="dot"></span>已暂停`; tp.className = "chip warn";
-          tb.textContent = "继续 (BD)";
+          tp.innerHTML = `<span class="dot"></span>${t("已暂停", "Paused")}`; tp.className = "chip warn";
+          tb.textContent = t("继续 (BD)", "Resume (BD)");
         } else if (st.timer.state === "finished") {
-          tp.innerHTML = `<span class="dot"></span>时间到`; tp.className = "chip warn";
-          tb.textContent = "停止提醒 (BD)";
+          tp.innerHTML = `<span class="dot"></span>${t("时间到", "Time's Up")}`; tp.className = "chip warn";
+          tb.textContent = t("停止提醒 (BD)", "Dismiss (BD)");
         } else {
-          tp.innerHTML = `<span class="dot"></span>待机`; tp.className = "chip";
-          tb.textContent = "开始 (BD)";
+          tp.innerHTML = `<span class="dot"></span>${t("待机", "Idle")}`; tp.className = "chip";
+          tb.textContent = t("开始 (BD)", "Start (BD)");
         }
       }
 
@@ -2526,6 +2680,7 @@ async function pollLive() {
   } catch {}
 }
 
+applyStaticI18n();
 loadAll();
 setInterval(pollLive, 180);
 </script>

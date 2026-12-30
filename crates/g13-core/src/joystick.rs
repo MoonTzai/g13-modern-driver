@@ -12,6 +12,8 @@ pub enum JoystickMode {
     AnalogXInputRight,
     /// Variable-speed shuttle/scroll pulses proportional to stick deflection (Adobe timeline/brush).
     AnalogShuttle,
+    /// Smooth analog mouse cursor control (quadratic precision curve + sub-pixel accumulator).
+    Mouse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +61,8 @@ pub enum JoystickOutput {
     Analog { x: i16, y: i16 },
     /// Shuttle step pulses emitted on this tick: dx (-1/0/+1), dy (-1/0/+1).
     Shuttle { dx: i8, dy: i8 },
+    /// Relative mouse cursor movement in screen pixels (screen +Y = down).
+    Mouse { dx: i16, dy: i16 },
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +70,8 @@ pub struct JoystickProcessor {
     pub config: JoystickConfig,
     shuttle_acc_x: i32,
     shuttle_acc_y: i32,
+    mouse_acc_x: i32,
+    mouse_acc_y: i32,
 }
 
 impl JoystickProcessor {
@@ -74,6 +80,8 @@ impl JoystickProcessor {
             config,
             shuttle_acc_x: 0,
             shuttle_acc_y: 0,
+            mouse_acc_x: 0,
+            mouse_acc_y: 0,
         }
     }
 
@@ -122,6 +130,15 @@ impl JoystickProcessor {
                     dx: step_x,
                     dy: step_y,
                 }
+            }
+            JoystickMode::Mouse => {
+                // Smooth perceptual quadratic cursor velocity: ~90 px/s near deadzone up to ~1050 px/s full tilt.
+                // Screen +Y is downward, so invert +Y(up) -> -dy.
+                let max_span = (127 - dz).max(1);
+                let dt = dt_ms.min(100) as i32;
+                let mx = accumulate_mouse(&mut self.mouse_acc_x, dx, max_span, dt);
+                let my = accumulate_mouse(&mut self.mouse_acc_y, -dy, max_span, dt);
+                JoystickOutput::Mouse { dx: mx, dy: my }
             }
         }
     }
@@ -178,9 +195,42 @@ fn accumulate_shuttle(acc: &mut i32, val: i32, max_span: i32, dt_ms: i32) -> i8 
     }
 }
 
+fn accumulate_mouse(acc: &mut i32, val: i32, max_span: i32, dt_ms: i32) -> i16 {
+    if val == 0 {
+        *acc = 0;
+        return 0;
+    }
+    let sign = if val < 0 { -1 } else { 1 };
+    let mag = val.abs().min(max_span);
+    // Pixels/sec: smooth blend of 80 px/s precision base + quadratic ramp up to ~1080 px/s
+    let px_per_sec = 80 + ((mag * mag * 1000) / (max_span * max_span));
+    *acc += sign * px_per_sec * dt_ms;
+    let whole = *acc / 1000;
+    *acc -= whole * 1000;
+    whole.clamp(-64, 64) as i16
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mouse_mode_smooth_acceleration_and_deadzone() {
+        let mut proc = JoystickProcessor::new(JoystickConfig {
+            mode: JoystickMode::Mouse,
+            deadzone: 20,
+            ..Default::default()
+        });
+        assert_eq!(proc.process(135, 120, 16), JoystickOutput::Mouse { dx: 0, dy: 0 });
+        // Full right (255), full up (0 -> negative screen dy)
+        match proc.process(255, 0, 16) {
+            JoystickOutput::Mouse { dx, dy } => {
+                assert!(dx > 10);
+                assert!(dy < -10);
+            }
+            other => panic!("expected Mouse output, got {other:?}"),
+        }
+    }
 
     #[test]
     fn deadzone_suppresses_center_drift() {

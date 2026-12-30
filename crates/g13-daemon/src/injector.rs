@@ -5,14 +5,18 @@ use g13_core::joystick::DigitalDirs;
 use g13_core::state_machine::mods;
 use g13_core::Action;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC,
+    MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
 };
 
 pub struct InputInjector {
     pub enabled: bool,
     pub uipi_blocked: bool,
     prev_wasd: DigitalDirs,
+    prev_mouse_left: bool,
+    prev_mouse_right: bool,
 }
 
 impl InputInjector {
@@ -21,6 +25,8 @@ impl InputInjector {
             enabled,
             uipi_blocked: false,
             prev_wasd: DigitalDirs::default(),
+            prev_mouse_left: false,
+            prev_mouse_right: false,
         }
     }
 
@@ -63,6 +69,48 @@ impl InputInjector {
         self.handle_wasd(DigitalDirs::default());
     }
 
+    pub fn move_mouse(&mut self, dx: i32, dy: i32) {
+        if !self.enabled || (dx == 0 && dy == 0) {
+            return;
+        }
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx,
+                    dy,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        unsafe {
+            SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
+    pub fn sync_mouse_buttons(&mut self, left: bool, right: bool) {
+        if !self.enabled {
+            self.prev_mouse_left = false;
+            self.prev_mouse_right = false;
+            return;
+        }
+        if left != self.prev_mouse_left {
+            send_mouse_btn(if left { MOUSEEVENTF_LEFTDOWN } else { MOUSEEVENTF_LEFTUP });
+            self.prev_mouse_left = left;
+        }
+        if right != self.prev_mouse_right {
+            send_mouse_btn(if right { MOUSEEVENTF_RIGHTDOWN } else { MOUSEEVENTF_RIGHTUP });
+            self.prev_mouse_right = right;
+        }
+    }
+
+    pub fn release_mouse_buttons(&mut self) {
+        self.sync_mouse_buttons(false, false);
+    }
+
     pub fn tap_vk(&mut self, vk: u16) {
         if !self.enabled {
             return;
@@ -88,6 +136,25 @@ impl InputInjector {
             }
             _ => {}
         }
+    }
+}
+
+fn send_mouse_btn(flags: u32) {
+    let input = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    unsafe {
+        SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
     }
 }
 

@@ -183,6 +183,10 @@ pub struct AppConfig {
     /// or "prev_current" (previous on row 2, active lyric on row 3).
     #[serde(default = "default_lyrics_mode")]
     pub lyrics_mode: String,
+    /// Keymap HUD style: "boxed" (default: classic individual keycap boxes with balanced CJK centering)
+    /// or "compact" (full-width shared-border 22px grid fitting 2 CJK chars unclipped).
+    #[serde(default = "default_hud_layout")]
+    pub hud_layout: String,
     #[serde(default)]
     pub screen_protection: ScreenProtectionConfig,
     #[serde(default)]
@@ -213,6 +217,10 @@ fn default_timer_secs() -> u64 {
 
 fn default_lyrics_mode() -> String {
     "current_next".into()
+}
+
+fn default_hud_layout() -> String {
+    "boxed".into()
 }
 
 impl AppConfig {
@@ -332,7 +340,8 @@ impl ProfileConfig {
         match self.joystick_mode.to_ascii_lowercase().as_str() {
             "xinput_r" | "xinput_right" | "right_stick" => JoystickMode::AnalogXInputRight,
             "xinput" | "analog" => JoystickMode::AnalogXInput,
-            "shuttle" | "adobe" => JoystickMode::AnalogShuttle,
+            "shuttle" | "adobe" | "arrows" => JoystickMode::AnalogShuttle,
+            "mouse" | "cursor" => JoystickMode::Mouse,
             "disabled" | "off" => JoystickMode::Disabled,
             _ => JoystickMode::Digital8Way,
         }
@@ -517,6 +526,7 @@ pub fn default_config() -> AppConfig {
         enabled_pages: default_enabled_pages(),
         timer_default_secs: default_timer_secs(),
         lyrics_mode: default_lyrics_mode(),
+        hud_layout: default_hud_layout(),
         screen_protection: ScreenProtectionConfig::default(),
         rgb_calibration: RgbCalibrationConfig::default(),
         almanac: AlmanacConfig::default(),
@@ -524,39 +534,139 @@ pub fn default_config() -> AppConfig {
         profiles: vec![
             ProfileConfig {
                 id: "default".into(),
-                name: "AI AGENT".into(),
+                name: "SYSTEM".into(),
                 processes: vec![],
                 rgb: [0, 180, 255],
                 pure_one_to_one: false,
-                joystick_mode: "wasd".into(),
+                joystick_mode: "shuttle".into(),
                 deadzone: 20,
-                shuttle_keys: None,
-                layers: vec![LayerConfig {
-                    name: "MAIN".into(),
-                    keys: HashMap::from([
-                        ("G1".into(), "Esc".into()),
-                        ("G2".into(), "Ctrl+C".into()),
-                        ("G3".into(), "Ctrl+V".into()),
-                        ("G4".into(), "Ctrl+Z".into()),
-                        ("G5".into(), "Ctrl+Shift+Z".into()),
-                        ("G6".into(), "Win+H".into()),
-                        ("G7".into(), "Win+Shift+S".into()),
-                        ("G15".into(), "Shift".into()),
-                        ("G20".into(), "Ctrl".into()),
-                        ("G22".into(), "Space".into()),
-                        ("ThumbLeft".into(), "Enter".into()),
-                        ("ThumbDown".into(), "Alt+Tab".into()),
-                    ]),
-                    labels: HashMap::from([
-                        ("G1".into(), "ESC".into()),
-                        ("G2".into(), "COPY".into()),
-                        ("G3".into(), "PAST".into()),
-                        ("G4".into(), "UNDO".into()),
-                        ("G5".into(), "REDO".into()),
-                        ("G6".into(), "VOIC".into()),
-                        ("G7".into(), "SNAP".into()),
-                    ]),
-                }],
+                shuttle_keys: Some(["Left".into(), "Right".into(), "Up".into(), "Down".into()]),
+                layers: vec![
+                    // M1: Safe high-frequency daily editing & system tools (centered golden zones)
+                    LayerConfig {
+                        name: "EDIT".into(),
+                        keys: HashMap::from([
+                            ("G1".into(), "Esc".into()),
+                            ("G2".into(), "Win+V".into()),
+                            ("G3".into(), "Ctrl+F".into()),
+                            ("G4".into(), "Ctrl+S".into()),
+                            ("G5".into(), "Win+Shift+S".into()),
+                            ("G6".into(), "Win+H".into()),
+                            ("G7".into(), "Win+D".into()),
+                            ("G8".into(), "Tab".into()),
+                            ("G9".into(), "Ctrl+A".into()),
+                            ("G10".into(), "Ctrl+C".into()),
+                            ("G11".into(), "Ctrl+V".into()),
+                            ("G12".into(), "Ctrl+Z".into()),
+                            ("G13".into(), "Ctrl+Shift+Z".into()),
+                            ("G14".into(), "Ctrl+Shift+V".into()),
+                            ("G15".into(), "Shift".into()),
+                            ("G16".into(), "Backspace".into()),
+                            ("G17".into(), "F5".into()),
+                            ("G18".into(), "Ctrl+T".into()),
+                            ("G19".into(), "Ctrl+Shift+T".into()),
+                            ("G20".into(), "Ctrl".into()),
+                            ("G21".into(), "Alt".into()),
+                            ("G22".into(), "Space".into()),
+                            ("ThumbLeft".into(), "Enter".into()),
+                            ("ThumbDown".into(), "Alt+Tab".into()),
+                            ("StickClick".into(), "Win+Tab".into()),
+                        ]),
+                        labels: HashMap::from([
+                            ("G1".into(), "ESC".into()),
+                            ("G2".into(), "剪贴".into()),
+                            ("G3".into(), "查找".into()),
+                            ("G4".into(), "保存".into()),
+                            ("G5".into(), "截图".into()),
+                            ("G6".into(), "语音".into()),
+                            ("G7".into(), "桌面".into()),
+                            ("G8".into(), "TAB".into()),
+                            ("G9".into(), "全选".into()),
+                            ("G10".into(), "复制".into()),
+                            ("G11".into(), "粘贴".into()),
+                            ("G12".into(), "撤销".into()),
+                            ("G13".into(), "重做".into()),
+                            ("G14".into(), "纯粘".into()),
+                            ("G15".into(), "SHF".into()),
+                            ("G16".into(), "退格".into()),
+                            ("G17".into(), "刷新".into()),
+                            ("G18".into(), "新页".into()),
+                            ("G19".into(), "恢复".into()),
+                        ]),
+                    },
+                    // M2: Browser navigation & Win11 window snapping (symmetric golden 3-key center)
+                    LayerConfig {
+                        name: "WEB".into(),
+                        keys: HashMap::from([
+                            ("G1".into(), "Esc".into()),
+                            ("G3".into(), "Ctrl+Shift+Tab".into()),
+                            ("G4".into(), "F5".into()),
+                            ("G5".into(), "Ctrl+Tab".into()),
+                            ("G6".into(), "Ctrl+-".into()),
+                            ("G7".into(), "Ctrl+=".into()),
+                            ("G10".into(), "Alt+Left".into()),
+                            ("G11".into(), "Home".into()),
+                            ("G12".into(), "Alt+Right".into()),
+                            ("G15".into(), "Win+Down".into()),
+                            ("G16".into(), "Win+Left".into()),
+                            ("G17".into(), "Win+Up".into()),
+                            ("G18".into(), "Win+Right".into()),
+                            ("G19".into(), "Ctrl+W".into()),
+                            ("G20".into(), "Ctrl+Win+Left".into()),
+                            ("G22".into(), "Ctrl+Win+Right".into()),
+                            ("ThumbLeft".into(), "Enter".into()),
+                            ("ThumbDown".into(), "Alt+Tab".into()),
+                            ("StickClick".into(), "Win+Tab".into()),
+                        ]),
+                        labels: HashMap::from([
+                            ("G1".into(), "ESC".into()),
+                            ("G3".into(), "左页".into()),
+                            ("G4".into(), "刷新".into()),
+                            ("G5".into(), "右页".into()),
+                            ("G6".into(), "缩小".into()),
+                            ("G7".into(), "放大".into()),
+                            ("G10".into(), "后退".into()),
+                            ("G11".into(), "回顶".into()),
+                            ("G12".into(), "前进".into()),
+                            ("G15".into(), "最小".into()),
+                            ("G16".into(), "左屏".into()),
+                            ("G17".into(), "最大".into()),
+                            ("G18".into(), "右屏".into()),
+                            ("G19".into(), "关页".into()),
+                        ]),
+                    },
+                    // M3: Centered 3x2 Volume & Media deck + System utilities
+                    LayerConfig {
+                        name: "MEDIA".into(),
+                        keys: HashMap::from([
+                            ("G1".into(), "Win+L".into()),
+                            ("G3".into(), "VolDown".into()),
+                            ("G4".into(), "VolMute".into()),
+                            ("G5".into(), "VolUp".into()),
+                            ("G10".into(), "MediaPrev".into()),
+                            ("G11".into(), "MediaPlay".into()),
+                            ("G12".into(), "MediaNext".into()),
+                            ("G16".into(), "Ctrl+Shift+Esc".into()),
+                            ("G17".into(), "Win+E".into()),
+                            ("G18".into(), "Win+I".into()),
+                            ("ThumbLeft".into(), "Enter".into()),
+                            ("ThumbDown".into(), "Alt+Tab".into()),
+                            ("StickClick".into(), "Win+Tab".into()),
+                        ]),
+                        labels: HashMap::from([
+                            ("G1".into(), "锁屏".into()),
+                            ("G3".into(), "音-".into()),
+                            ("G4".into(), "静音".into()),
+                            ("G5".into(), "音+".into()),
+                            ("G10".into(), "上曲".into()),
+                            ("G11".into(), "播放".into()),
+                            ("G12".into(), "下曲".into()),
+                            ("G16".into(), "任务".into()),
+                            ("G17".into(), "文件".into()),
+                            ("G18".into(), "设置".into()),
+                        ]),
+                    },
+                ],
             },
             ProfileConfig {
                 id: "adobe_ps".into(),

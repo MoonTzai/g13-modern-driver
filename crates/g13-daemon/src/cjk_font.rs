@@ -243,6 +243,85 @@ impl CjkFontRenderer {
         self.draw_text_clipped(lcd, text, x1, start_y, clip_x, clip_w, on);
         self.draw_text_clipped(lcd, text, x1 + total_w + gap, start_y, clip_x, clip_w, on);
     }
+
+    /// Draw short text (e.g. 1-2 CJK characters) tightly & centered inside a narrow HUD cell (`cell_w` px).
+    /// Trims blank left/right glyph bearings so two 12px Chinese characters fit completely inside a 22px cell!
+    pub fn draw_compact_in_cell(
+        &mut self,
+        lcd: &mut LcdBuffer,
+        text: &str,
+        cell_x: i32,
+        start_y: i32,
+        cell_w: i32,
+        on: bool,
+    ) {
+        let mut items: Vec<(CachedGlyph, usize, usize)> = Vec::new();
+        for ch in text.chars().take(2) {
+            let g = self.glyph(ch);
+            let mut min_x = g.width;
+            let mut max_x = 0usize;
+            for y in 0..g.height {
+                let row = g.rows[y];
+                if row == 0 {
+                    continue;
+                }
+                for x in 0..g.width {
+                    if (row & (1u32 << x)) != 0 {
+                        if x < min_x {
+                            min_x = x;
+                        }
+                        if x > max_x {
+                            max_x = x;
+                        }
+                    }
+                }
+            }
+            if min_x <= max_x {
+                items.push((g, min_x, max_x - min_x + 1));
+            }
+        }
+        if items.is_empty() {
+            return;
+        }
+
+        let ink_sum: i32 = items.iter().map(|(_, _, w)| *w as i32).sum();
+        let gap: i32 = if items.len() <= 1 {
+            0
+        } else if ink_sum + 1 <= cell_w {
+            1
+        } else {
+            0
+        };
+        let total_w = ink_sum + gap * ((items.len() as i32) - 1);
+        let mut cursor_x = cell_x + ((cell_w - total_w) / 2).max(0);
+        let clip_right = cell_x + cell_w;
+
+        for (i, (g, min_x, ink_w)) in items.into_iter().enumerate() {
+            for y in 0..g.height {
+                let row = g.rows[y];
+                if row == 0 {
+                    continue;
+                }
+                let py = start_y + y as i32;
+                if py < 0 || py >= g13_core::LCD_HEIGHT as i32 {
+                    continue;
+                }
+                for dx in 0..ink_w {
+                    let sx = min_x + dx;
+                    if (row & (1u32 << sx)) != 0 {
+                        let px = cursor_x + dx as i32;
+                        if px >= cell_x && px < clip_right {
+                            lcd.set_pixel(px as usize, py as usize, on);
+                        }
+                    }
+                }
+            }
+            cursor_x += ink_w as i32;
+            if i == 0 {
+                cursor_x += gap;
+            }
+        }
+    }
 }
 
 impl Drop for CjkFontRenderer {

@@ -93,6 +93,8 @@ pub struct RenderContext<'a> {
     pub media: &'a MediaSnapshot,
     pub lyrics: &'a LyricsSnapshot,
     pub lyrics_mode: &'a str,
+    pub hud_layout: &'a str,
+    pub hud_lower_deck: bool,
     pub sys: &'a SysMetrics,
     pub weather: &'a WeatherSnapshot,
     pub almanac_cfg: &'a AlmanacConfig,
@@ -219,6 +221,7 @@ fn joy_tag(mode: JoystickMode) -> &'static str {
         JoystickMode::AnalogXInput => "XINL",
         JoystickMode::AnalogXInputRight => "XINR",
         JoystickMode::AnalogShuttle => "SHTL",
+        JoystickMode::Mouse => "MOUS",
         JoystickMode::Disabled => "OFF",
     }
 }
@@ -235,7 +238,14 @@ fn render_keymap_hud(
         .map(|l| l.name.as_str())
         .unwrap_or("BASE");
 
-    let left = format!("{} [M{}:{}]", ctx.profile.name, ctx.active_layer + 1, layer_name);
+    let deck_tag = if ctx.hud_lower_deck { " 2/2" } else { "" };
+    let left = format!(
+        "{} [M{}:{}]{}",
+        ctx.profile.name,
+        ctx.active_layer + 1,
+        layer_name,
+        deck_tag
+    );
     let right = if ctx.profile.pure_one_to_one {
         format!("1:1 {}", joy_tag(ctx.joy_mode))
     } else {
@@ -291,17 +301,98 @@ fn render_keymap_hud(
         return;
     }
 
-    let row_keys: [[G13Key; 7]; 2] = [
+    let upper_rows: [[Option<G13Key>; 7]; 2] = [
         [
-            G13Key::G1, G13Key::G2, G13Key::G3, G13Key::G4, G13Key::G5, G13Key::G6, G13Key::G7,
+            Some(G13Key::G1), Some(G13Key::G2), Some(G13Key::G3), Some(G13Key::G4),
+            Some(G13Key::G5), Some(G13Key::G6), Some(G13Key::G7),
         ],
         [
-            G13Key::G8, G13Key::G9, G13Key::G10, G13Key::G11, G13Key::G12, G13Key::G13, G13Key::G14,
+            Some(G13Key::G8), Some(G13Key::G9), Some(G13Key::G10), Some(G13Key::G11),
+            Some(G13Key::G12), Some(G13Key::G13), Some(G13Key::G14),
         ],
     ];
+    let lower_rows: [[Option<G13Key>; 7]; 2] = [
+        [
+            Some(G13Key::G15), Some(G13Key::G16), Some(G13Key::G17), Some(G13Key::G18),
+            Some(G13Key::G19), Some(G13Key::ThumbLeft), Some(G13Key::StickClick),
+        ],
+        [
+            None, Some(G13Key::G20), Some(G13Key::G21), Some(G13Key::G22),
+            None, Some(G13Key::ThumbDown), None,
+        ],
+    ];
+    let rows = if ctx.hud_lower_deck { &lower_rows } else { &upper_rows };
 
-    for (r, row) in row_keys.iter().enumerate() {
-        for (c, &gkey) in row.iter().enumerate() {
+    let resolve_label = |gkey: G13Key| -> &str {
+        layer_cfg
+            .and_then(|l| {
+                l.labels
+                    .get(gkey.name())
+                    .or_else(|| l.keys.get(gkey.name()))
+            })
+            .map(|s| s.as_str())
+            .unwrap_or_else(|| match gkey {
+                G13Key::ThumbLeft => "T-L",
+                G13Key::ThumbDown => "T-D",
+                G13Key::StickClick => "STK",
+                _ => gkey.name(),
+            })
+    };
+
+    if ctx.hud_layout.eq_ignore_ascii_case("compact") {
+        // Alternate full-bleed shared-border 7x2 grid (22px inner width -> 2 CJK chars unclipped)
+        let _ = Line::new(Point::new(0, 11), Point::new(159, 11))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+            .draw(lcd);
+        let _ = Line::new(Point::new(0, 26), Point::new(159, 26))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+            .draw(lcd);
+        let _ = Line::new(Point::new(0, 41), Point::new(159, 41))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+            .draw(lcd);
+        for c in 1..7 {
+            let vx = (c as i32) * 23 - 1;
+            let _ = Line::new(Point::new(vx, 11), Point::new(vx, 41))
+                .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+                .draw(lcd);
+        }
+
+        for (r, row) in rows.iter().enumerate() {
+            for (c, slot) in row.iter().enumerate() {
+                let Some(gkey) = *slot else { continue };
+                let x = (c as i32) * 23;
+                let y = 12 + (r as i32) * 15;
+                let pressed = ctx.input.is_pressed(gkey);
+
+                if pressed {
+                    let _ = Rectangle::new(Point::new(x, y), Size::new(22, 14))
+                        .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
+                        .draw(lcd);
+                }
+
+                let raw_label = resolve_label(gkey);
+                if raw_label.is_ascii() {
+                    let lbl = truncate_ascii(raw_label, 4);
+                    let tx = x + ((22 - (lbl.len() as i32 * 5)) / 2).max(1);
+                    let _ = Text::new(
+                        &lbl,
+                        Point::new(tx, y + 10),
+                        if pressed { style_off } else { style_on },
+                    )
+                    .draw(lcd);
+                } else if let Some(ref mut f) = font {
+                    f.draw_compact_in_cell(lcd, raw_label, x, y + 1, 22, !pressed);
+                }
+            }
+        }
+        return;
+    }
+
+    // Default "boxed" layout: classic individual keycap boxes, with CJK labels shifted 2px left
+    // (or centered for 1 char) so both edges trim symmetrically without losing keycap visual clarity!
+    for (r, row) in rows.iter().enumerate() {
+        for (c, slot) in row.iter().enumerate() {
+            let Some(gkey) = *slot else { continue };
             let x = 2 + (c as i32) * 22;
             let y = 13 + (r as i32) * 14;
             let pressed = ctx.input.is_pressed(gkey);
@@ -317,26 +408,25 @@ fn render_keymap_hud(
                     .draw(lcd);
             }
 
-            let raw_label = layer_cfg
-                .and_then(|l| {
-                    l.labels
-                        .get(gkey.name())
-                        .or_else(|| l.keys.get(gkey.name()))
-                })
-                .map(|s| s.as_str())
-                .unwrap_or_else(|| gkey.name());
-
+            let raw_label = resolve_label(gkey);
             if raw_label.is_ascii() {
                 let lbl = truncate_ascii(raw_label, 3);
+                let tx = x + ((21 - (lbl.len() as i32 * 5)) / 2).max(2);
                 let _ = Text::new(
                     &lbl,
-                    Point::new(x + 2, y + 9),
+                    Point::new(tx, y + 9),
                     if pressed { style_off } else { style_on },
                 )
                 .draw(lcd);
             } else if let Some(ref mut f) = font {
-                // Draw up to 1-2 crisp Chinese characters inside the cell!
-                f.draw_text_clipped(lcd, raw_label, x + 2, y + 1, x + 1, 19, !pressed);
+                let tw = f.measure_width(raw_label);
+                let start_x = if tw <= 19 {
+                    x + 1 + (19 - tw) / 2
+                } else {
+                    // Shift 2px left from previous `x + 2` -> balanced left/right trim inside 19px inner box
+                    x
+                };
+                f.draw_text_clipped(lcd, raw_label, start_x, y + 1, x + 1, 19, !pressed);
             }
         }
     }

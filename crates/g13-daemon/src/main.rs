@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use g13_core::state_machine::sys_action;
 use g13_core::{
-    Action, InputState, JoystickMode, JoystickOutput, JoystickProcessor, LcdBuffer, MLeds,
+    Action, G13Key, InputState, JoystickMode, JoystickOutput, JoystickProcessor, LcdBuffer, MLeds,
     RgbColor, StateMachine,
 };
 use g13_transport::{G13Transport, TransportMode};
@@ -292,6 +292,8 @@ fn run_smoke_test(app_cfg: &AppConfig) {
             media: &media,
             lyrics: &lyrics_snap,
             lyrics_mode: &app_cfg.lyrics_mode,
+            hud_layout: &app_cfg.hud_layout,
+            hud_lower_deck: false,
             sys: &sys,
             weather: &weather,
             almanac_cfg: &app_cfg.almanac,
@@ -384,6 +386,7 @@ fn run_session(
     let mut last_wash = Instant::now();
     let mut wash_until: Option<Instant> = None;
     let mut prev_timer_state = TimerState::Idle;
+    let mut hud_lower_deck = false;
     let mut snake = SnakeGame::new();
     let mut tick_count: u64 = 0;
     let mut events_buf = [Action::KeyUp(0); 16];
@@ -396,6 +399,7 @@ fn run_session(
                 persist_last_page(app_cfg, cfg_path, shared, page as u8);
             }
             injector.release_wasd();
+            injector.release_mouse_buttons();
             vigem.reset_and_unplug();
             tray_signals.should_exit.store(true, Ordering::SeqCst);
             return Ok(());
@@ -421,6 +425,7 @@ fn run_session(
         if tray_signals.power_resumed.swap(false, Ordering::SeqCst) {
             info!("Windows sleep/wake detected -> forcing USB reconnect & LCD/RGB refresh");
             injector.release_wasd();
+            injector.release_mouse_buttons();
             vigem.reset_and_unplug();
             return Err(g13_transport::TransportError::Disconnected);
         }
@@ -538,7 +543,20 @@ fn run_session(
             }
             last_input = inp;
 
-            let ev_count = sm.update(inp, &mut events_buf);
+            let mut sm_inp = inp;
+            if page != LcdPage::Snake && joy_proc.config.mode == JoystickMode::Mouse {
+                // One-handed Mouse mode: ThumbLeft = Left Click, ThumbDown = Right Click
+                injector.sync_mouse_buttons(
+                    inp.is_pressed(G13Key::ThumbLeft),
+                    inp.is_pressed(G13Key::ThumbDown),
+                );
+                let mask = (1u64 << (G13Key::ThumbLeft as u8)) | (1u64 << (G13Key::ThumbDown as u8));
+                sm_inp.keys_mask &= !mask;
+            } else {
+                injector.release_mouse_buttons();
+            }
+
+            let ev_count = sm.update(sm_inp, &mut events_buf);
             for &ev in &events_buf[..ev_count] {
                 match ev {
                     Action::LayerChanged(l) => {
@@ -578,6 +596,9 @@ fn run_session(
                             page = LcdPage::from_u8(app_cfg.next_enabled_page(page as u8));
                         }
                         // Contextual hardware controls per active LCD page
+                        sys_action::LCD_ACTION_1 if page == LcdPage::KeymapHud => {
+                            hud_lower_deck = !hud_lower_deck;
+                        }
                         sys_action::LCD_ACTION_1 if page == LcdPage::MusicPlayer => {
                             if !send_smtc_command(MediaCommand::PlayPause) {
                                 injector.tap_vk(0xB3);
@@ -611,10 +632,12 @@ fn run_session(
                                     JoystickMode::Digital8Way => JoystickMode::AnalogXInputRight,
                                     JoystickMode::AnalogXInputRight => JoystickMode::AnalogXInput,
                                     JoystickMode::AnalogXInput => JoystickMode::AnalogShuttle,
-                                    JoystickMode::AnalogShuttle => JoystickMode::Disabled,
+                                    JoystickMode::AnalogShuttle => JoystickMode::Mouse,
+                                    JoystickMode::Mouse => JoystickMode::Disabled,
                                     JoystickMode::Disabled => JoystickMode::Digital8Way,
                                 };
                                 injector.release_wasd();
+                                injector.release_mouse_buttons();
                                 info!("Joystick mode cycled -> {:?}", joy_proc.config.mode);
                             }
                         }
@@ -710,26 +733,37 @@ fn run_session(
                 JoystickOutput::Shuttle { dx, dy } => {
                     vigem.center_neutral();
                     injector.release_wasd();
-                    if let Some(ref sk) = prof.shuttle_keys {
-                        if dx < 0 {
-                            if let Some(a) = parse_action(&sk[0]) {
-                                injector.tap_action(a);
-                            }
-                        } else if dx > 0 {
-                            if let Some(a) = parse_action(&sk[1]) {
-                                injector.tap_action(a);
-                            }
+                    // Fall back to standard Arrow keys if profile has shuttle mode without explicit shuttle_keys
+                    let default_arrows = [
+                        "Left".to_string(),
+                        "Right".to_string(),
+                        "Up".to_string(),
+                        "Down".to_string(),
+                    ];
+                    let sk = prof.shuttle_keys.as_ref().unwrap_or(&default_arrows);
+                    if dx < 0 {
+                        if let Some(a) = parse_action(&sk[0]) {
+                            injector.tap_action(a);
                         }
-                        if dy > 0 {
-                            if let Some(a) = parse_action(&sk[2]) {
-                                injector.tap_action(a);
-                            }
-                        } else if dy < 0 {
-                            if let Some(a) = parse_action(&sk[3]) {
-                                injector.tap_action(a);
-                            }
+                    } else if dx > 0 {
+                        if let Some(a) = parse_action(&sk[1]) {
+                            injector.tap_action(a);
                         }
                     }
+                    if dy > 0 {
+                        if let Some(a) = parse_action(&sk[2]) {
+                            injector.tap_action(a);
+                        }
+                    } else if dy < 0 {
+                        if let Some(a) = parse_action(&sk[3]) {
+                            injector.tap_action(a);
+                        }
+                    }
+                }
+                JoystickOutput::Mouse { dx, dy } => {
+                    vigem.center_neutral();
+                    injector.release_wasd();
+                    injector.move_mouse(dx as i32, dy as i32);
                 }
                 JoystickOutput::None => {
                     vigem.center_neutral();
@@ -924,6 +958,8 @@ fn run_session(
                         media: &media_snap,
                         lyrics: &lyrics_snap,
                         lyrics_mode: &app_cfg.lyrics_mode,
+                        hud_layout: &app_cfg.hud_layout,
+                        hud_lower_deck,
                         sys: &sys_snap,
                         weather: &weather_snap,
                         almanac_cfg: &app_cfg.almanac,

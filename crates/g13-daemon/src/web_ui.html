@@ -1052,10 +1052,11 @@
         </div>
         <div class="row" style="gap:10px">
           <select id="joyModeSel" onchange="updateProfileMeta()" title="当前配置档的拇指摇杆模式">
+            <option value="shuttle">摇杆：方向键 / 穿梭轮</option>
             <option value="wasd">摇杆：8向 WASD</option>
+            <option value="mouse">摇杆：模拟鼠标 (单手光标+左右键)</option>
             <option value="xinput_r">摇杆：XInput 右摇杆 (光遇默认)</option>
             <option value="xinput">摇杆：XInput 左摇杆</option>
-            <option value="shuttle">摇杆：Adobe 穿梭轮</option>
             <option value="disabled">摇杆：禁用</option>
           </select>
           <label style="font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:5px">
@@ -1526,6 +1527,16 @@
           </div>
           <div class="setting-row">
             <div>
+              <div class="setting-title">键位 HUD 格子样式</div>
+              <div class="setting-desc">独立键帽框直观还原实体按键（默认居中微调），或选满宽紧凑网格完整显示 2 个汉字；按 BD 切换 G1–G14 / G15–G22</div>
+            </div>
+            <select id="hudLayoutSel" onchange="updateHudLayout()">
+              <option value="boxed">独立键帽框 (推荐)</option>
+              <option value="compact">满宽紧凑网格 (2字全显)</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
               <div class="setting-title">同步歌词双行排版</div>
               <div class="setting-desc">短句时可选择「当前在上 + 下句预告」或「上句在上 + 当前在下」（长句均自动双行折行）</div>
             </div>
@@ -1638,7 +1649,8 @@ const JOY_MODE_NAMES = {
   wasd: "8向 WASD",
   xinput_r: "XInput 右摇杆",
   xinput: "XInput 左摇杆",
-  shuttle: "Adobe 穿梭轮",
+  shuttle: "方向键 / 穿梭轮",
+  mouse: "模拟鼠标",
   disabled: "已禁用",
 };
 
@@ -1646,7 +1658,8 @@ const JOY_MODE_NAMES_EN = {
   wasd: "8-Way WASD",
   xinput_r: "XInput Right Stick",
   xinput: "XInput Left Stick",
-  shuttle: "Adobe Shuttle",
+  shuttle: "Arrows / Shuttle",
+  mouse: "Analog Mouse",
   disabled: "Disabled",
 };
 
@@ -1664,10 +1677,11 @@ const I18N_PAIRS = [
   ["点击切换预览 · 右侧开关控制键盘显示", "Click to preview · Toggle skips on G13"],
   ["死区", "Deadzone"],
   ["1:1 竞技锁", "1:1 Lock"],
+  ["摇杆：方向键 / 穿梭轮", "Stick: Arrows / Shuttle"],
   ["摇杆：8向 WASD", "Stick: 8-Way WASD"],
+  ["摇杆：模拟鼠标 (单手光标+左右键)", "Stick: Analog Mouse (Thumb L/R Click)"],
   ["摇杆：XInput 右摇杆 (光遇默认)", "Stick: XInput Right (Sky default)"],
   ["摇杆：XInput 左摇杆", "Stick: XInput Left"],
-  ["摇杆：Adobe 穿梭轮", "Stick: Adobe Shuttle"],
   ["摇杆：禁用", "Stick: Disabled"],
   ["点击图示任意按键或 M1–M3 直接编辑 · 右上蓝点为 WASD 凹槽定位键", "Click any key or M1–M3 to edit · Blue dot marks WASD home keys"],
   ["按键动作（支持 Esc、Ctrl+Z、LayerHold:1）", "Key action (e.g. Esc, Ctrl+Z, LayerHold:1)"],
@@ -1728,6 +1742,10 @@ const I18N_PAIRS = [
   ["未开启“记忆上次页面”时，每次启动默认显示的 LCD 页面", "LCD page shown on startup when remember-last is off"],
   ["记忆上次结束页面", "Remember Last Page"],
   ["开启后下次开机自动恢复关机前最后停留的 LCD 页面", "Restore the exact LCD page active before shutdown"],
+  ["键位 HUD 格子样式", "Keymap HUD Grid Style"],
+  ["独立键帽框直观还原实体按键（默认居中微调），或选满宽紧凑网格完整显示 2 个汉字；按 BD 切换 G1–G14 / G15–G22", "Classic keycap boxes (default) or full-width 22px grid for 2 full CJK chars; press BD to flip G1–G14 / G15–G22"],
+  ["独立键帽框 (推荐)", "Classic Keycap Boxes (Rec)"],
+  ["满宽紧凑网格 (2字全显)", "Full-Width Compact Grid"],
   ["同步歌词双行排版", "Synced Lyrics 2-Row Layout"],
   ["短句时可选择「当前在上 + 下句预告」或「上句在上 + 当前在下」（长句均自动双行折行）", "Choose 'Current + Next Preview' or 'Previous + Current' for short lines (long lines always wrap)"],
   ["当前在上 + 下句预告 (推荐)", "Current + Next Preview (Rec)"],
@@ -1785,6 +1803,7 @@ function applyStaticI18n() {
     ? t("请按下任意按键或组合键（点击取消）", "Press any key or chord (click to cancel)")
     : t("录制物理按键 / 组合键", "Record Key / Chord");
   if (appConfig) {
+    renderProfileSelect();
     renderPageGrid();
     renderEditor();
   }
@@ -1840,6 +1859,7 @@ async function loadAll() {
   document.getElementById("calModeSel").value = appConfig.almanac.calendar_mode || "auto";
   document.getElementById("defaultPageSel").value = appConfig.default_page || "almanac";
   document.getElementById("rememberPageChk").checked = !!appConfig.remember_last_page;
+  document.getElementById("hudLayoutSel").value = appConfig.hud_layout || "boxed";
   document.getElementById("lyricsModeSel").value = appConfig.lyrics_mode || "current_next";
   document.getElementById("vigemEnableChk").checked = appConfig.enable_virtual_gamepad !== false;
 
@@ -1863,13 +1883,44 @@ async function loadAll() {
   renderEditor();
 }
 
+const PROFILE_EN_MAP = {
+  "SYSTEM": "System General",
+  "AI AGENT": "AI Agent",
+  "ADOBE PS": "Adobe Photoshop",
+  "ADOBE PR": "Adobe Premiere / AE",
+  "CIV VI": "Civilization VI",
+  "OW2 1:1": "Overwatch 2 (1:1)",
+  "SKY COTL": "Sky: CotL",
+};
+const PROFILE_ZH_MAP = {
+  "SYSTEM": "系统通用",
+};
+const LABEL_EN_MAP = {
+  "剪贴":"CLIP", "查找":"FIND", "保存":"SAVE", "截图":"SNAP", "语音":"VOIC", "桌面":"DESK",
+  "全选":"ALL",  "复制":"COPY", "粘贴":"PAST", "撤销":"UNDO", "重做":"REDO", "纯粘":"TEXT",
+  "退格":"BS",   "刷新":"REFR", "新页":"NEWT", "恢复":"REOP",
+  "左页":"PRVT", "右页":"NXTT", "缩小":"ZOUT", "放大":"ZIN",  "后退":"BACK", "回顶":"HOME",
+  "前进":"FWD",  "最小":"MIN",  "左屏":"SNPL", "最大":"MAX",  "右屏":"SNPR", "关页":"CLSE",
+  "锁屏":"LOCK", "音-":"VOL-",  "静音":"MUTE", "音+":"VOL+",  "上曲":"PREV", "播放":"PLAY",
+  "下曲":"NEXT", "任务":"TASK", "文件":"FILE", "设置":"SET",
+};
+function dispProfileName(name) {
+  if (curLang === "en") return PROFILE_EN_MAP[name] || name;
+  return PROFILE_ZH_MAP[name] ? `${PROFILE_ZH_MAP[name]} (${name})` : name;
+}
+function dispKeyLabel(lbl) {
+  if (curLang === "en" && LABEL_EN_MAP[lbl]) return LABEL_EN_MAP[lbl];
+  return lbl;
+}
+
 function renderProfileSelect() {
   const sel = document.getElementById("profileSelect");
   sel.innerHTML = "";
   appConfig.profiles.forEach((p, idx) => {
     const opt = document.createElement("option");
     opt.value = idx;
-    opt.textContent = `${p.name} (${p.processes.length ? p.processes[0] : "全局默认"})`;
+    const procLabel = p.processes.length ? p.processes[0] : t("全局默认", "Global Default");
+    opt.textContent = `${dispProfileName(p.name)} (${procLabel})`;
     sel.appendChild(opt);
   });
   sel.value = curProfileIdx;
@@ -2013,9 +2064,10 @@ function renderEditor() {
     }
 
     const shortId = item.id === "ThumbLeft" ? "T-L" : item.id === "ThumbDown" ? "T-D" : item.id === "StickClick" ? "STICK" : item.id;
-    const displayAct = act || (item.stick ? (JOY_MODE_NAMES[p.joystick_mode || "wasd"] || "摇杆").slice(0, 6) : "—");
-    const showLbl = lbl && lbl.toUpperCase() !== displayAct.toUpperCase();
-    el.innerHTML = `${polySvg}<span class="kid">${shortId}</span><span class="kact">${escHtml(displayAct)}</span>${showLbl ? `<span class="klbl">${escHtml(lbl)}</span>` : ""}`;
+    const displayAct = act || (item.stick ? ((curLang === "en" ? JOY_MODE_NAMES_EN : JOY_MODE_NAMES)[p.joystick_mode || "wasd"] || t("摇杆", "Stick")).slice(0, 6) : "—");
+    const visLbl = dispKeyLabel(lbl);
+    const showLbl = visLbl && visLbl.toUpperCase() !== displayAct.toUpperCase();
+    el.innerHTML = `${polySvg}<span class="kid">${shortId}</span><span class="kact">${escHtml(displayAct)}</span>${showLbl ? `<span class="klbl">${escHtml(visLbl)}</span>` : ""}`;
     el.title = `${item.id} (${item.role})：${act || "未绑定"}`;
     el.onclick = () => { selectedKey = item.id; renderEditor(); };
     ov.appendChild(el);
@@ -2282,6 +2334,11 @@ function setPage(p) {
 function updateStartupPage() {
   appConfig.default_page = document.getElementById("defaultPageSel").value || "almanac";
   appConfig.remember_last_page = document.getElementById("rememberPageChk").checked;
+  saveConfig();
+}
+
+function updateHudLayout() {
+  appConfig.hud_layout = document.getElementById("hudLayoutSel").value || "boxed";
   saveConfig();
 }
 

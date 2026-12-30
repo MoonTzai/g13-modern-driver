@@ -31,6 +31,7 @@ use crate::config::{AlmanacConfig, ProfileConfig};
 use crate::lyrics::LyricsSnapshot;
 use crate::market::MarketSnapshot;
 use crate::media_smtc::MediaSnapshot;
+use crate::snake::{SnakeGame, SnakePhase};
 use crate::sys_monitor::SysMetrics;
 use crate::timer::{TimerSnapshot, TimerState};
 use crate::weather::{WeatherKind, WeatherSnapshot};
@@ -48,10 +49,11 @@ pub enum LcdPage {
     Clipboard = 7,
     Telemetry = 8,
     AgentStatus = 9,
+    Snake = 10,
 }
 
 impl LcdPage {
-    pub const COUNT: u8 = 10;
+    pub const COUNT: u8 = 11;
 
     pub fn from_u8(v: u8) -> Self {
         match v % Self::COUNT {
@@ -64,7 +66,8 @@ impl LcdPage {
             6 => Self::BongoCat,
             7 => Self::Clipboard,
             8 => Self::Telemetry,
-            _ => Self::AgentStatus,
+            9 => Self::AgentStatus,
+            _ => Self::Snake,
         }
     }
 
@@ -89,6 +92,7 @@ pub struct RenderContext<'a> {
     pub agent: &'a AgentStatus,
     pub media: &'a MediaSnapshot,
     pub lyrics: &'a LyricsSnapshot,
+    pub lyrics_mode: &'a str,
     pub sys: &'a SysMetrics,
     pub weather: &'a WeatherSnapshot,
     pub almanac_cfg: &'a AlmanacConfig,
@@ -96,6 +100,7 @@ pub struct RenderContext<'a> {
     pub timer: &'a TimerSnapshot,
     pub bongo: &'a BongoSnapshot,
     pub clipboard: &'a ClipboardSnapshot,
+    pub snake: &'a SnakeGame,
     pub vigem_active: bool,
     pub mode_tag: &'a str,
     pub tick: u64,
@@ -119,6 +124,7 @@ pub fn render_lcd(
         LcdPage::Clipboard => render_clipboard_page(lcd, font, ctx),
         LcdPage::Telemetry => render_telemetry_page(lcd, ctx),
         LcdPage::AgentStatus => render_agent_page(lcd, font, ctx),
+        LcdPage::Snake => render_snake_page(lcd, ctx),
     }
 }
 
@@ -360,11 +366,19 @@ fn render_music_page(
         .draw(lcd);
 
     if ctx.media.playing {
-        for i in 0..4 {
-            let _ = Line::new(Point::new(2 + i, 2 + i), Point::new(2 + i, 9 - i))
-                .into_styled(PrimitiveStyle::with_stroke(BinaryColor::Off, 1))
-                .draw(lcd);
-        }
+        // Crisp 4px-wide play triangle optically centered inside y=0..11 (y=2..9)
+        let _ = Line::new(Point::new(2, 2), Point::new(2, 9))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::Off, 1))
+            .draw(lcd);
+        let _ = Line::new(Point::new(3, 3), Point::new(3, 8))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::Off, 1))
+            .draw(lcd);
+        let _ = Line::new(Point::new(4, 4), Point::new(4, 7))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::Off, 1))
+            .draw(lcd);
+        let _ = Line::new(Point::new(5, 5), Point::new(5, 6))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::Off, 1))
+            .draw(lcd);
     } else {
         let _ = Rectangle::new(Point::new(2, 2), Size::new(2, 8))
             .into_styled(PrimitiveStyle::with_fill(BinaryColor::Off))
@@ -384,7 +398,7 @@ fn render_music_page(
                 ctx.media.duration_sec % 60
             ),
             104,
-            93,
+            92,
         )
     } else {
         (
@@ -394,7 +408,7 @@ fn render_music_page(
                 ctx.media.position_sec % 60
             ),
             133,
-            121,
+            120,
         )
     };
     let inv_style = MonoTextStyle::new(&FONT_5X7, BinaryColor::Off);
@@ -406,19 +420,21 @@ fn render_music_page(
         ctx.media.title.trim()
     };
     if let Some(ref mut f) = font {
-        f.draw_marquee(lcd, title_str, 9, 0, title_max_w, ctx.tick, false);
+        f.draw_marquee(lcd, title_str, 10, 0, title_max_w, ctx.tick, false);
     } else {
         let _ = Text::new(
             &truncate_ascii(title_str, (title_max_w / 5) as usize),
-            Point::new(9, 9),
+            Point::new(10, 9),
             inv_style,
         )
         .draw(lcd);
     }
 
     // Adaptive 2-Line Lyrics Zone (y=14..38, 25px -> two crisp 12px CJK rows, zero unnecessary scrolling!)
+    let prv_lrc = ctx.lyrics.prev_line.trim();
     let cur_lrc = ctx.lyrics.current_line.trim();
     let nxt_lrc = ctx.lyrics.next_line.trim();
+    let prev_current_mode = ctx.lyrics_mode.eq_ignore_ascii_case("prev_current");
 
     if ctx.lyrics.has_lyrics && (!cur_lrc.is_empty() || !nxt_lrc.is_empty()) {
         if let Some(ref mut f) = font {
@@ -432,25 +448,38 @@ fn render_music_page(
                 f.draw_text_clipped(lcd, artist, 2, 14, 2, 156, true);
                 f.draw_text_clipped(lcd, nxt_lrc, 2, 27, 2, 156, true);
             } else if f.measure_width(cur_lrc) <= 150 {
-                // Short line (<= ~12-13 CJK chars): Row 2 = ">" + current lyric (static!), Row 3 = next lyric preview
-                for i in 0..3 {
-                    let _ = Line::new(Point::new(2 + i, 17 + i), Point::new(2 + i, 22 - i))
-                        .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
-                        .draw(lcd);
-                }
-                f.draw_text_clipped(lcd, cur_lrc, 7, 14, 7, 151, true);
-                if !nxt_lrc.is_empty() {
-                    f.draw_text_clipped(lcd, nxt_lrc, 7, 27, 7, 151, true);
+                if prev_current_mode {
+                    // Mode B: Row 2 = previous lyric (or artist on first line), Row 3 = arrow + active lyric
+                    let top_txt = if !prv_lrc.is_empty() {
+                        prv_lrc
+                    } else if !ctx.media.artist.trim().is_empty() {
+                        ctx.media.artist.trim()
+                    } else {
+                        ""
+                    };
+                    if !top_txt.is_empty() {
+                        f.draw_text_clipped(lcd, top_txt, 8, 14, 8, 150, true);
+                    }
+                    draw_lyric_arrow(lcd, 33);
+                    f.draw_text_clipped(lcd, cur_lrc, 8, 27, 8, 150, true);
+                } else {
+                    // Mode A (default): Row 2 = arrow + active lyric, Row 3 = next lyric preview
+                    draw_lyric_arrow(lcd, 20);
+                    f.draw_text_clipped(lcd, cur_lrc, 8, 14, 8, 150, true);
+                    if !nxt_lrc.is_empty() {
+                        f.draw_text_clipped(lcd, nxt_lrc, 8, 27, 8, 150, true);
+                    }
                 }
             } else {
-                // Long line (>13 chars): wrap cleanly across Row 2 + Row 3 statically (fits up to ~26 CJK chars!)
-                let (l1, l2) = split_two_lines(f, cur_lrc, 156);
-                f.draw_text_clipped(lcd, l1, 2, 14, 2, 156, true);
+                // Long line (>12-13 chars): wrap cleanly across Row 2 + Row 3 aligned at x=8
+                draw_lyric_arrow(lcd, 20);
+                let (l1, l2) = split_two_lines(f, cur_lrc, 150);
+                f.draw_text_clipped(lcd, l1, 8, 14, 8, 150, true);
                 if !l2.is_empty() {
-                    if f.measure_width(l2) <= 156 {
-                        f.draw_text_clipped(lcd, l2, 2, 27, 2, 156, true);
+                    if f.measure_width(l2) <= 150 {
+                        f.draw_text_clipped(lcd, l2, 8, 27, 8, 150, true);
                     } else {
-                        f.draw_marquee(lcd, l2, 2, 27, 156, ctx.tick, true);
+                        f.draw_marquee(lcd, l2, 8, 27, 150, ctx.tick, true);
                     }
                 }
             }
@@ -493,6 +522,19 @@ fn render_music_page(
                 .draw(lcd);
         }
     }
+}
+
+/// Sharp 5px-tall, 1px-tip right-pointing arrow optically centered on `center_y`.
+fn draw_lyric_arrow(lcd: &mut LcdBuffer, center_y: usize) {
+    lcd.set_pixel(2, center_y - 2, true);
+    lcd.set_pixel(2, center_y - 1, true);
+    lcd.set_pixel(2, center_y, true);
+    lcd.set_pixel(2, center_y + 1, true);
+    lcd.set_pixel(2, center_y + 2, true);
+    lcd.set_pixel(3, center_y - 1, true);
+    lcd.set_pixel(3, center_y, true);
+    lcd.set_pixel(3, center_y + 1, true);
+    lcd.set_pixel(4, center_y, true);
 }
 
 /// Split a UTF-8 lyric string cleanly into `(line1, line2)` so `line1` fits within `max_w` pixels,
@@ -1220,6 +1262,66 @@ fn render_agent_page(
 
     if ctx.agent.state == AgentRunState::Approval && ((ctx.tick / 15) % 2 == 1) {
         lcd.invert();
+    }
+}
+
+fn render_snake_page(lcd: &mut LcdBuffer, ctx: &RenderContext<'_>) {
+    let g = ctx.snake;
+    let left = format!("SNAKE [{}]", g.speed.label());
+    let right = format!("S:{} HI:{}", g.score, g.high_score);
+    draw_header(lcd, &left, &right);
+
+    // Outer arena border (x=1..158, y=10..42 -> 52x10 grid of 3x3 cells inside x=2..157, y=11..40)
+    let _ = Rectangle::new(Point::new(1, 10), Size::new(158, 32))
+        .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+        .draw(lcd);
+
+    // Draw blinking food as a hollow 3x3 plus/diamond so it pops against solid snake segments
+    let fx = 2 + g.food.0 * 3;
+    let fy = 11 + g.food.1 * 3;
+    let blink_on = (ctx.tick / 5) % 2 == 0;
+    if blink_on {
+        lcd.set_pixel(fx + 1, fy, true);
+        lcd.set_pixel(fx, fy + 1, true);
+        lcd.set_pixel(fx + 2, fy + 1, true);
+        lcd.set_pixel(fx + 1, fy + 2, true);
+    } else {
+        lcd.set_pixel(fx + 1, fy + 1, true);
+    }
+
+    // Draw snake body (solid 3x3 head, subtly notched 3x3 body segments for crisp retro readability)
+    for (idx, &(gx, gy)) in g.body.iter().enumerate() {
+        let px = 2 + gx * 3;
+        let py = 11 + gy * 3;
+        let _ = Rectangle::new(Point::new(px as i32, py as i32), Size::new(3, 3))
+            .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
+            .draw(lcd);
+        if idx > 0 {
+            // Subtle center hollow dot makes body segments easy to distinguish when coiled
+            if idx % 2 == 1 {
+                lcd.set_pixel(px + 1, py + 1, false);
+            }
+        }
+    }
+
+    // Overlay prompt for Idle / Paused / Game Over
+    let style = MonoTextStyle::new(&FONT_5X7, BinaryColor::On);
+    let banner = match g.phase {
+        SnakePhase::Idle => Some("STICK:Move BD:Start L4:Spd"),
+        SnakePhase::Paused => Some("PAUSED  BD:Resume L3:Reset"),
+        SnakePhase::GameOver => Some("GAME OVER! BD:Retry L3:Rst"),
+        SnakePhase::Playing => None,
+    };
+    if let Some(msg) = banner {
+        let bw = (msg.len() as i32 * 5) + 8;
+        let bx = ((160 - bw) / 2).max(4);
+        let _ = Rectangle::new(Point::new(bx, 20), Size::new(bw as u32, 11))
+            .into_styled(PrimitiveStyle::with_fill(BinaryColor::Off))
+            .draw(lcd);
+        let _ = Rectangle::new(Point::new(bx, 20), Size::new(bw as u32, 11))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+            .draw(lcd);
+        let _ = Text::new(msg, Point::new(bx + 4, 28), style).draw(lcd);
     }
 }
 

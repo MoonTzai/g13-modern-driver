@@ -31,6 +31,7 @@ pub struct LyricsSnapshot {
     pub has_lyrics: bool,
     pub loading: bool,
     pub source: String,
+    pub prev_line: String,
     pub current_line: String,
     pub next_line: String,
 }
@@ -123,6 +124,7 @@ pub fn spawn_lyrics_worker(
                             has_lyrics: false,
                             loading: true,
                             source: String::new(),
+                            prev_line: String::new(),
                             current_line: String::new(),
                             next_line: String::new(),
                         };
@@ -201,11 +203,13 @@ pub fn spawn_lyrics_worker(
                 };
 
                 if !st.current_lines.is_empty() {
-                    let (cur, nxt) = lookup_lines(&st.current_lines, effective_ms);
+                    let (prv, cur, nxt) = lookup_lines(&st.current_lines, effective_ms);
+                    st.snapshot.prev_line = prv;
                     st.snapshot.current_line = cur;
                     st.snapshot.next_line = nxt;
                     st.snapshot.has_lyrics = true;
                 } else {
+                    st.snapshot.prev_line.clear();
                     st.snapshot.current_line.clear();
                     st.snapshot.next_line.clear();
                 }
@@ -216,7 +220,7 @@ pub fn spawn_lyrics_worker(
     });
 }
 
-fn lookup_lines(lines: &[LyricLine], pos_ms: u64) -> (String, String) {
+fn lookup_lines(lines: &[LyricLine], pos_ms: u64) -> (String, String, String) {
     // Small lead compensation (+220ms) makes lyric switches feel crisp right on the beat
     let target = pos_ms.saturating_add(220);
     let mut idx_opt = None;
@@ -229,14 +233,20 @@ fn lookup_lines(lines: &[LyricLine], pos_ms: u64) -> (String, String) {
     }
     match idx_opt {
         Some(i) => {
+            let prv = if i > 0 {
+                lines[i - 1].text.clone()
+            } else {
+                String::new()
+            };
             let cur = lines[i].text.clone();
             let nxt = lines
                 .get(i + 1)
                 .map(|l| l.text.clone())
                 .unwrap_or_default();
-            (cur, nxt)
+            (prv, cur, nxt)
         }
         None => (
+            String::new(),
             String::new(),
             lines.first().map(|l| l.text.clone()).unwrap_or_default(),
         ),
@@ -424,7 +434,8 @@ mod tests {
         assert_eq!(lines[2].time_ms, 10250);
         assert_eq!(lines[2].text, "Chorus line");
 
-        let (cur, nxt) = lookup_lines(&lines, 5200);
+        let (prv, cur, nxt) = lookup_lines(&lines, 5200);
+        assert_eq!(prv, "First line");
         assert_eq!(cur, "Chorus line");
         assert_eq!(nxt, "Chorus line");
     }

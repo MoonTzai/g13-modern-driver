@@ -11,6 +11,7 @@ mod lcd_ui;
 mod lyrics;
 mod market;
 mod media_smtc;
+mod snake;
 mod sys_monitor;
 mod timer;
 mod tray;
@@ -44,6 +45,7 @@ use crate::lcd_ui::{render_lcd, render_screensaver, LcdPage, RenderContext};
 use crate::lyrics::{spawn_lyrics_worker, LyricsSnapshot, LyricsState};
 use crate::market::{spawn_market_worker, MarketShared, MarketSnapshot};
 use crate::media_smtc::{send_smtc_command, spawn_smtc_monitor, MediaCommand, MediaSnapshot};
+use crate::snake::{SnakeGame, SnakePhase};
 use crate::sys_monitor::{spawn_sys_monitor, SysMetrics};
 use crate::timer::{CountdownTimer, TimerState};
 use crate::tray::{spawn_tray_thread, TraySignals};
@@ -267,6 +269,7 @@ fn run_smoke_test(app_cfg: &AppConfig) {
         has_lyrics: true,
         loading: false,
         source: "LRC".into(),
+        prev_line: String::new(),
         current_line: "智能双行同步歌词已就绪".into(),
         next_line: "短句预告 · 长句自动折行".into(),
     };
@@ -274,6 +277,7 @@ fn run_smoke_test(app_cfg: &AppConfig) {
     let timer_snap = CountdownTimer::new(300).tick_and_snapshot();
     let bongo = BongoSnapshot::default();
     let clipboard = ClipboardSnapshot::default();
+    let snake = SnakeGame::new();
     for (idx, (color, page)) in stages.into_iter().enumerate() {
         let _ = transport.set_rgb(color);
         let _ = transport.set_mleds(MLeds::from_layer(idx as u8, false));
@@ -287,6 +291,7 @@ fn run_smoke_test(app_cfg: &AppConfig) {
             agent: &agent,
             media: &media,
             lyrics: &lyrics_snap,
+            lyrics_mode: &app_cfg.lyrics_mode,
             sys: &sys,
             weather: &weather,
             almanac_cfg: &app_cfg.almanac,
@@ -294,6 +299,7 @@ fn run_smoke_test(app_cfg: &AppConfig) {
             timer: &timer_snap,
             bongo: &bongo,
             clipboard: &clipboard,
+            snake: &snake,
             vigem_active: false,
             mode_tag,
             tick: idx as u64,
@@ -378,6 +384,7 @@ fn run_session(
     let mut last_wash = Instant::now();
     let mut wash_until: Option<Instant> = None;
     let mut prev_timer_state = TimerState::Idle;
+    let mut snake = SnakeGame::new();
     let mut tick_count: u64 = 0;
     let mut events_buf = [Action::KeyUp(0); 16];
 
@@ -559,9 +566,15 @@ fn run_session(
                     }
                     Action::SystemTrigger(id) => match id {
                         sys_action::LCD_PREV_PAGE => {
+                            if page == LcdPage::Snake {
+                                snake.pause_if_playing();
+                            }
                             page = LcdPage::from_u8(app_cfg.prev_enabled_page(page as u8));
                         }
                         sys_action::LCD_NEXT_PAGE => {
+                            if page == LcdPage::Snake {
+                                snake.pause_if_playing();
+                            }
                             page = LcdPage::from_u8(app_cfg.next_enabled_page(page as u8));
                         }
                         // Contextual hardware controls per active LCD page
@@ -581,6 +594,9 @@ fn run_session(
                         sys_action::LCD_ACTION_1 if page == LcdPage::Timer => {
                             timer.toggle_start_pause();
                         }
+                        sys_action::LCD_ACTION_1 if page == LcdPage::Snake => {
+                            snake.toggle_start_pause();
+                        }
                         sys_action::CYCLE_JOY_MODE => {
                             if page == LcdPage::MusicPlayer {
                                 if !send_smtc_command(MediaCommand::Previous) {
@@ -588,6 +604,8 @@ fn run_session(
                                 }
                             } else if page == LcdPage::Timer {
                                 timer.reset();
+                            } else if page == LcdPage::Snake {
+                                snake.restart();
                             } else {
                                 joy_proc.config.mode = match joy_proc.config.mode {
                                     JoystickMode::Digital8Way => JoystickMode::AnalogXInputRight,
@@ -613,6 +631,8 @@ fn run_session(
                                 info!("Manual market refresh triggered from G13 L4 key");
                             } else if page == LcdPage::Timer {
                                 timer.add_seconds(60);
+                            } else if page == LcdPage::Snake {
+                                snake.cycle_speed();
                             } else {
                                 joy_center = (last_input.joy_x, last_input.joy_y);
                                 joy_proc.calibrate_center(joy_center.0, joy_center.1);
@@ -650,55 +670,71 @@ fn run_session(
             }
         }
 
-        // 3. Process joystick output (WASD / Analog XInput via ViGEmBus / Adobe Analog Shuttle)
+        // 3. Process joystick output (Snake mini-game captures stick cleanly while active!)
         if !app_cfg.enable_virtual_gamepad && vigem.is_connected() {
             vigem.reset_and_unplug();
         }
         let prof = &app_cfg.profiles[active_profile_idx];
-        match joy_proc.process(last_input.joy_x, last_input.joy_y, dt_ms.max(1)) {
-            JoystickOutput::Digital(dirs) => {
-                // Keep virtual gamepad centered instead of unplugging on every Alt-Tab
-                // (prevents Windows WM_DEVICECHANGE from disconnecting physical Xbox controllers!)
-                vigem.center_neutral();
-                injector.handle_wasd(dirs);
+        if page == LcdPage::Snake {
+            vigem.center_neutral();
+            injector.release_wasd();
+            snake.steer_from_joystick(
+                last_input.joy_x,
+                last_input.joy_y,
+                joy_center.0,
+                joy_center.1,
+                prof.deadzone,
+            );
+            snake.tick(now);
+            if snake.phase == SnakePhase::Playing {
+                last_activity = now;
             }
-            JoystickOutput::Analog { x, y } => {
-                injector.release_wasd();
-                if inject_enabled && app_cfg.enable_virtual_gamepad {
-                    if joy_proc.config.mode == JoystickMode::AnalogXInputRight {
-                        vigem.update_right_stick(x, y);
-                    } else {
-                        vigem.update_left_stick(x, y);
-                    }
+        } else {
+            match joy_proc.process(last_input.joy_x, last_input.joy_y, dt_ms.max(1)) {
+                JoystickOutput::Digital(dirs) => {
+                    // Keep virtual gamepad centered instead of unplugging on every Alt-Tab
+                    // (prevents Windows WM_DEVICECHANGE from disconnecting physical Xbox controllers!)
+                    vigem.center_neutral();
+                    injector.handle_wasd(dirs);
                 }
-            }
-            JoystickOutput::Shuttle { dx, dy } => {
-                vigem.center_neutral();
-                injector.release_wasd();
-                if let Some(ref sk) = prof.shuttle_keys {
-                    if dx < 0 {
-                        if let Some(a) = parse_action(&sk[0]) {
-                            injector.tap_action(a);
-                        }
-                    } else if dx > 0 {
-                        if let Some(a) = parse_action(&sk[1]) {
-                            injector.tap_action(a);
-                        }
-                    }
-                    if dy > 0 {
-                        if let Some(a) = parse_action(&sk[2]) {
-                            injector.tap_action(a);
-                        }
-                    } else if dy < 0 {
-                        if let Some(a) = parse_action(&sk[3]) {
-                            injector.tap_action(a);
+                JoystickOutput::Analog { x, y } => {
+                    injector.release_wasd();
+                    if inject_enabled && app_cfg.enable_virtual_gamepad {
+                        if joy_proc.config.mode == JoystickMode::AnalogXInputRight {
+                            vigem.update_right_stick(x, y);
+                        } else {
+                            vigem.update_left_stick(x, y);
                         }
                     }
                 }
-            }
-            JoystickOutput::None => {
-                vigem.center_neutral();
-                injector.release_wasd();
+                JoystickOutput::Shuttle { dx, dy } => {
+                    vigem.center_neutral();
+                    injector.release_wasd();
+                    if let Some(ref sk) = prof.shuttle_keys {
+                        if dx < 0 {
+                            if let Some(a) = parse_action(&sk[0]) {
+                                injector.tap_action(a);
+                            }
+                        } else if dx > 0 {
+                            if let Some(a) = parse_action(&sk[1]) {
+                                injector.tap_action(a);
+                            }
+                        }
+                        if dy > 0 {
+                            if let Some(a) = parse_action(&sk[2]) {
+                                injector.tap_action(a);
+                            }
+                        } else if dy < 0 {
+                            if let Some(a) = parse_action(&sk[3]) {
+                                injector.tap_action(a);
+                            }
+                        }
+                    }
+                }
+                JoystickOutput::None => {
+                    vigem.center_neutral();
+                    injector.release_wasd();
+                }
             }
         }
 
@@ -887,6 +923,7 @@ fn run_session(
                         agent: &agent_snapshot,
                         media: &media_snap,
                         lyrics: &lyrics_snap,
+                        lyrics_mode: &app_cfg.lyrics_mode,
                         sys: &sys_snap,
                         weather: &weather_snap,
                         almanac_cfg: &app_cfg.almanac,
@@ -894,6 +931,7 @@ fn run_session(
                         timer: &timer_snap,
                         bongo: &bongo_snap,
                         clipboard: &clip_snap,
+                        snake: &snake,
                         vigem_active: vigem.is_connected(),
                         mode_tag,
                         tick: tick_count,

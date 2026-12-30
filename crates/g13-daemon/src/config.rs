@@ -179,6 +179,10 @@ pub struct AppConfig {
     /// Default countdown timer duration in seconds (default 300 = 5 minutes).
     #[serde(default = "default_timer_secs")]
     pub timer_default_secs: u64,
+    /// Synced lyrics 2-row layout: "current_next" (default: current on row 2, preview on row 3)
+    /// or "prev_current" (previous on row 2, active lyric on row 3).
+    #[serde(default = "default_lyrics_mode")]
+    pub lyrics_mode: String,
     #[serde(default)]
     pub screen_protection: ScreenProtectionConfig,
     #[serde(default)]
@@ -200,11 +204,15 @@ fn default_last_page() -> u8 {
 }
 
 fn default_enabled_pages() -> Vec<u8> {
-    (0..10).collect()
+    (0..11).collect()
 }
 
 fn default_timer_secs() -> u64 {
     300 // 5 minutes
+}
+
+fn default_lyrics_mode() -> String {
+    "current_next".into()
 }
 
 impl AppConfig {
@@ -212,13 +220,13 @@ impl AppConfig {
         if self.enabled_pages.is_empty() {
             return true;
         }
-        self.enabled_pages.contains(&(p % 10))
+        self.enabled_pages.contains(&(p % 11))
     }
 
     pub fn next_enabled_page(&self, current: u8) -> u8 {
-        let cur = current % 10;
-        for step in 1..=10 {
-            let cand = (cur + step) % 10;
+        let cur = current % 11;
+        for step in 1..=11 {
+            let cand = (cur + step) % 11;
             if self.is_page_enabled(cand) {
                 return cand;
             }
@@ -227,9 +235,9 @@ impl AppConfig {
     }
 
     pub fn prev_enabled_page(&self, current: u8) -> u8 {
-        let cur = current % 10;
-        for step in 1..=10 {
-            let cand = (cur + 10 - step) % 10;
+        let cur = current % 11;
+        for step in 1..=11 {
+            let cand = (cur + 11 - step) % 11;
             if self.is_page_enabled(cand) {
                 return cand;
             }
@@ -238,7 +246,7 @@ impl AppConfig {
     }
 
     pub fn nearest_enabled_page(&self, preferred: u8) -> u8 {
-        let p = preferred % 10;
+        let p = preferred % 11;
         if self.is_page_enabled(p) {
             p
         } else {
@@ -258,6 +266,7 @@ impl AppConfig {
             "clipboard" | "clip" | "7" => 7,
             "telemetry" | "joy" | "8" => 8,
             "agent" | "ai" | "9" => 9,
+            "snake" | "game" | "10" => 10,
             _ => 2, // Default home page: Almanac & Weather
         }
     }
@@ -507,6 +516,7 @@ pub fn default_config() -> AppConfig {
         last_page: default_last_page(),
         enabled_pages: default_enabled_pages(),
         timer_default_secs: default_timer_secs(),
+        lyrics_mode: default_lyrics_mode(),
         screen_protection: ScreenProtectionConfig::default(),
         rgb_calibration: RgbCalibrationConfig::default(),
         almanac: AlmanacConfig::default(),

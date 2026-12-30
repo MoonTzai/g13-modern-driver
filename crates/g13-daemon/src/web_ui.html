@@ -1511,6 +1511,7 @@
               <option value="clipboard">剪贴板</option>
               <option value="telemetry">摇杆遥测</option>
               <option value="agent">AI 接口</option>
+              <option value="snake">贪吃蛇</option>
             </select>
           </div>
           <div class="setting-row">
@@ -1522,6 +1523,16 @@
               <input type="checkbox" id="rememberPageChk" onchange="updateStartupPage()" />
               <span class="switch-track"></span>
             </label>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">同步歌词双行排版</div>
+              <div class="setting-desc">短句时可选择「当前在上 + 下句预告」或「上句在上 + 当前在下」（长句均自动双行折行）</div>
+            </div>
+            <select id="lyricsModeSel" onchange="updateLyricsMode()">
+              <option value="current_next">当前在上 + 下句预告 (推荐)</option>
+              <option value="prev_current">上句在上 + 当前在下</option>
+            </select>
           </div>
           <div class="setting-row">
             <div>
@@ -1620,6 +1631,7 @@ const LCD_PAGES = [
   { idx:7, name:"剪贴板", en:"Clipboard" },
   { idx:8, name:"摇杆遥测", en:"Telemetry" },
   { idx:9, name:"AI 接口", en:"AI API" },
+  { idx:10, name:"贪吃蛇", en:"Snake" },
 ];
 
 const JOY_MODE_NAMES = {
@@ -1716,6 +1728,10 @@ const I18N_PAIRS = [
   ["未开启“记忆上次页面”时，每次启动默认显示的 LCD 页面", "LCD page shown on startup when remember-last is off"],
   ["记忆上次结束页面", "Remember Last Page"],
   ["开启后下次开机自动恢复关机前最后停留的 LCD 页面", "Restore the exact LCD page active before shutdown"],
+  ["同步歌词双行排版", "Synced Lyrics 2-Row Layout"],
+  ["短句时可选择「当前在上 + 下句预告」或「上句在上 + 当前在下」（长句均自动双行折行）", "Choose 'Current + Next Preview' or 'Previous + Current' for short lines (long lines always wrap)"],
+  ["当前在上 + 下句预告 (推荐)", "Current + Next Preview (Rec)"],
+  ["上句在上 + 当前在下", "Previous + Current"],
   ["虚拟 Xbox 360 手柄 (ViGEmBus)", "Virtual Xbox 360 Pad (ViGEmBus)"],
   ["用于《光·遇》等游戏的真模拟摇杆；关闭后完全不挂载虚拟手柄", "Analog stick for Sky CotL etc.; disable to never mount"],
   ["Windows 11 开机自启（高权限）", "Launch at Windows Startup (Admin)"],
@@ -1735,7 +1751,7 @@ const I18N_PAIRS = [
   ["倒计时到时仍会强制闪灯提醒", "Timer alert still flashes RGB"],
   ["万年历", "Almanac"], ["键位 HUD", "Keymap HUD"], ["音乐歌词", "Lyrics"], ["系统监控", "Sys Mon"],
   ["自选行情", "Market"], ["倒计时", "Timer"], ["打字猫", "Bongo Cat"], ["剪贴板", "Clipboard"],
-  ["摇杆遥测", "Telemetry"], ["AI 接口", "AI API"],
+  ["摇杆遥测", "Telemetry"], ["AI 接口", "AI API"], ["贪吃蛇", "Snake"],
 ];
 
 function applyStaticI18n() {
@@ -1824,6 +1840,7 @@ async function loadAll() {
   document.getElementById("calModeSel").value = appConfig.almanac.calendar_mode || "auto";
   document.getElementById("defaultPageSel").value = appConfig.default_page || "almanac";
   document.getElementById("rememberPageChk").checked = !!appConfig.remember_last_page;
+  document.getElementById("lyricsModeSel").value = appConfig.lyrics_mode || "current_next";
   document.getElementById("vigemEnableChk").checked = appConfig.enable_virtual_gamepad !== false;
 
   const defTimer = appConfig.timer_default_secs ?? 300;
@@ -1834,7 +1851,7 @@ async function loadAll() {
     appConfig.market = { enabled: true, refresh_mins: 3, symbols: [] };
   }
   if (!Array.isArray(appConfig.enabled_pages) || !appConfig.enabled_pages.length) {
-    appConfig.enabled_pages = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    appConfig.enabled_pages = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   }
   renderPageGrid();
   renderMarketConfigList([]);
@@ -1911,8 +1928,8 @@ function renderEditor() {
   // 1. Bezel hardware buttons (BD, L1-L4, Backlight)
   const bezelButtons = [
     { label:"BD", x:122, y:102, w:22, h:22, cls:"round", title:"BD：播放暂停 / 倒计时启停 / 刷新天气", fn: () => showToast("BD 键为上下文功能键（音乐播放、倒计时启停、天气刷新）") },
-    { label:"L1", x:178, y:106, w:44, h:14, cls:"pill",  title:"L1：LCD 上一页", fn: () => setPage((livePageIdx + 9) % 10) },
-    { label:"L2", x:232, y:106, w:44, h:14, cls:"pill",  title:"L2：LCD 下一页", fn: () => setPage((livePageIdx + 1) % 10) },
+    { label:"L1", x:178, y:106, w:44, h:14, cls:"pill",  title:"L1：LCD 上一页", fn: () => setPage((livePageIdx + 10) % 11) },
+    { label:"L2", x:232, y:106, w:44, h:14, cls:"pill",  title:"L2：LCD 下一页", fn: () => setPage((livePageIdx + 1) % 11) },
     { label:"L3", x:286, y:106, w:44, h:14, cls:"pill",  title:"L3：切摇杆模式 / 上一曲 / 重置倒计时", fn: () => showToast("L3 键：常规切摇杆模式 · 音乐上一曲 · 倒计时重置") },
     { label:"L4", x:340, y:106, w:44, h:14, cls:"pill",  title:"L4：校准摇杆 / 下一曲 / 倒计时 +1分", fn: () => showToast("L4 键：常规校准摇杆 · 音乐下一曲 · 倒计时 +1分") },
     { label:"☀",  x:412, y:102, w:22, h:22, cls:"round", title:"背光开关键", fn: () => switchTab("lighting") },
@@ -2212,8 +2229,8 @@ function testRgb(r, g, b, name) {
 function renderPageGrid() {
   const grid = document.getElementById("pageGrid");
   if (!grid || !appConfig) return;
-  const enabled = new Set(appConfig.enabled_pages || [0,1,2,3,4,5,6,7,8,9]);
-  document.getElementById("enabledPagesCount").textContent = curLang === "en" ? `${enabled.size}/10 on` : `${enabled.size}/10 启用`;
+  const enabled = new Set(appConfig.enabled_pages || [0,1,2,3,4,5,6,7,8,9,10]);
+  document.getElementById("enabledPagesCount").textContent = curLang === "en" ? `${enabled.size}/11 on` : `${enabled.size}/11 启用`;
   grid.innerHTML = "";
   LCD_PAGES.forEach(pg => {
     const isOn = enabled.has(pg.idx);
@@ -2232,7 +2249,7 @@ function renderPageGrid() {
 }
 
 function toggleLcdPageEnabled(idx, checked) {
-  let arr = Array.isArray(appConfig.enabled_pages) ? [...appConfig.enabled_pages] : [0,1,2,3,4,5,6,7,8,9];
+  let arr = Array.isArray(appConfig.enabled_pages) ? [...appConfig.enabled_pages] : [0,1,2,3,4,5,6,7,8,9,10];
   if (checked) {
     if (!arr.includes(idx)) arr.push(idx);
     arr.sort((a, b) => a - b);
@@ -2265,6 +2282,11 @@ function setPage(p) {
 function updateStartupPage() {
   appConfig.default_page = document.getElementById("defaultPageSel").value || "almanac";
   appConfig.remember_last_page = document.getElementById("rememberPageChk").checked;
+  saveConfig();
+}
+
+function updateLyricsMode() {
+  appConfig.lyrics_mode = document.getElementById("lyricsModeSel").value || "current_next";
   saveConfig();
 }
 
